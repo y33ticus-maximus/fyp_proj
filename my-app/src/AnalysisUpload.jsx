@@ -129,6 +129,7 @@ export default function AnalysisUpload({ onResult }) {
     || frameHistory[frameHistory.length - 1];
   const frameSummary = summarizeFrames(frameHistory);
   const filteredFrames = frameHistory.filter((frame) => historyFilter === 'all'
+    || (historyFilter === 'compliant' && frameOutcome(frame) === 'compliant')
     || (historyFilter === 'flagged' && frameOutcome(frame) === 'flagged')
     || (historyFilter === 'unverified' && frameOutcome(frame) === 'unverified'));
   const frameUrl = useObjectUrl(selectedFrame?.file);
@@ -588,6 +589,7 @@ export default function AnalysisUpload({ onResult }) {
           <div className="ppe-history-filters" role="group" aria-label="Filter analysed video frames">
             {[
               ['all', 'All frames', frameHistory.length],
+              ['compliant', 'Compliant', frameSummary.compliant],
               ['flagged', 'Flagged', frameSummary.flagged],
               ['unverified', 'Unverified', frameSummary.unverified],
             ].map(([key, label, count]) => (

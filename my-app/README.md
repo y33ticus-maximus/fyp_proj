@@ -1,47 +1,49 @@
-# PPE Dashboard — Hybrid Overview Redesign
+# PPE Dashboard — AI Analysis Summary Update
 
-This package updates **only two frontend files**:
+This package adds the approved compact video-analysis summary to the existing
+React dashboard. It updates **only three frontend files**:
 
-- `src/App.jsx` — dashboard overview layout and navigation presentation.
-- `src/App.css` — layout, responsive styles, and dark-mode styling.
+- `src/AnalysisUpload.jsx` — derives per-video frame classifications, filters
+  the frame history, and opens the first flagged frame on request.
+- `src/VideoSampler.jsx` — reuses the existing panel for Ready → Processing →
+  Completed states, showing a live ETA during processing and a result summary
+  after all sampled frames have been attempted.
+- `src/MediaAnalysis.css` — styling for summary cards, frame filters, responsive
+  screens, and dark mode.
 
-The package does **not** change your AI analysis, video sampling, evidence selection,
-incident review, PDF generation, or backend API implementations.
+## Installation
 
-## Installation (Windows / VS Code)
+1. Back up your current `my-app/src/AnalysisUpload.jsx`, `VideoSampler.jsx`,
+   and `MediaAnalysis.css` files.
+2. Copy the three files in this package's `src` folder into `my-app/src`,
+   replacing only those three files.
+3. Leave `App.jsx`, `App.css`, `videoSampling.js`, and your backend untouched.
+4. Run your usual frontend command, typically `npm run dev`.
+5. Test a short video using a long sampling interval, then check:
+   - Ready: one panel displays the sample interval and an illustrative estimate.
+   - Processing: completed-frame progress and a live, observed-speed ETA.
+   - Completed: compliant, unverified, flagged, and newly created incident counts.
+   - Review flagged frames: the history filters to flagged timestamps, scrolls
+     into view, and selects the first flagged frame without another API call.
+   - All/Flagged/Unverified history filters and individual timestamp links.
 
-1. Make a backup of your current `my-app/src/App.jsx` and `my-app/src/App.css`.
-2. Copy the two files from this package's `src` directory into your project's
-   `my-app/src` directory, replacing those two files only.
-3. Keep all other project files as they are; especially `AnalysisUpload.jsx`,
-   `VideoSampler.jsx`, `videoSampling.js`, `ReportPreview.jsx`, and their CSS files.
-4. Run the frontend using the same command you currently use (typically `npm run dev`).
-5. Check the Overview page, use its links to open the incident queue and Details,
-   and recheck AI analysis and PDF reports with your running backend.
+## Important counting rules
 
-Do **not** run `git apply` for this package. It contains complete replacement
-source files, not a context-sensitive patch.
+Each successfully analysed frame belongs to one display category: flagged if
+the model reported a violation, compliant if it reported compliance without
+validation warnings, or unverified otherwise (unclear boots, no workers,
+conflicting output, etc.). Failed frame requests are shown separately and never
+counted as compliant. **Incidents created** counts unique incident IDs with a
+`created` action, excluding repeated detections grouped into an older incident.
 
-## What changed
+These are **model-reported** classifications, not verified safety findings.
+The video-processing API, incident grouping, notifications, and database logic
+are not changed.
 
-- Hybrid home: operational overview, model-reported compliance trend,
-  attention/review queue, recent incidents, and PPE concern breakdown.
-- Contextual shortcuts: cards open Incident management with the intended filter,
-  while recent incidents open the existing Details workflow.
-- Sidebar styling and visual hierarchy are refreshed.
-- Desktop, tablet, mobile and dark-mode rules are included.
-- Existing API data is reused; no extra backend endpoints are required.
+## Verification
 
-## Accuracy / safety notes
-
-The compliance percentage, incident signals, and counts are based on existing
-AI predictions and incident records. They must not be interpreted as verified
-safety audit findings or model accuracy scores. Multiple PPE categories may be
-associated with one active incident.
-
-## Verification status
-
-JS/JSX syntax was parsed successfully for the current frontend source set.
-The full Vite build and browser integration could not be run here because
-the package manifest, dependency installation and live backend were not supplied.
-Please run the normal frontend build and exercise incident links locally.
+JSX for all frontend entry/component files parsed successfully. The summary
+classification was checked with compliant, unclear, no-workers, conflicting,
+flagged, grouped, and failed example frames. A full Vite build and end-to-end
+backend run still need to be checked in your local project because dependencies
+and the live backend were not included in these uploads.

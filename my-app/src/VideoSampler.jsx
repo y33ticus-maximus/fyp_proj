@@ -16,6 +16,8 @@ export default function VideoSampler({
   externalFile = null,
   externalIntervalSeconds = null,
   externalDurationSeconds = null,
+  frameSummary = { compliant: 0, unverified: 0, flagged: 0, failed: 0, incidentsCreated: 0 },
+  onReviewFlagged,
   allowLargeWorkload = true,
   controlsHidden = false,
   startRef = null,
@@ -36,6 +38,7 @@ export default function VideoSampler({
   const plannedFrames = estimateFrameCount(externalDurationSeconds, chosenInterval);
   const percent = runStats.total
     ? Math.round(100 * runStats.completed / runStats.total) : 0;
+  const complete = runStats.phase === 'complete';
 
   useEffect(() => {
     if (!runningLock.current) {
@@ -194,25 +197,37 @@ export default function VideoSampler({
 
   if (controlsHidden) {
     if (!chosenVideo) return null;
-    const activeRun = ['loading', 'running', 'stopped', 'complete', 'failed'].includes(runStats.phase);
+    const activeRun = ['loading', 'running', 'stopped', 'failed'].includes(runStats.phase);
+    const totalForBar = Math.max(1, runStats.total);
     return (
-      <div className="ppe-video-run-panel" aria-live="polite">
+      <div className={`ppe-video-run-panel${complete ? ' ppe-video-run-complete' : ''}`} aria-live="polite">
         <div className="ppe-video-run-header">
           <div>
-            <strong>Video analysis progress</strong>
-            <p className="muted">Frames are sent to Ollama one at a time.</p>
+            <strong>{complete ? '✓ Video analysis complete'
+              : running ? 'Video analysis in progress' : 'Video analysis'}</strong>
+            <p className="muted">{complete
+              ? 'Review the model-reported results below. Each sampled frame is counted once.'
+              : 'Frames are sent to Ollama one at a time.'}</p>
           </div>
-          <span className="ppe-video-run-phase">
+          <span className={`ppe-video-run-phase ${complete ? 'is-complete'
+            : running ? 'is-running' : runStats.phase === 'failed' ? 'is-failed' : ''}`}>
             {running ? '● In progress' : runStats.phase === 'complete' ? '✓ Complete'
               : runStats.phase === 'stopped' ? '■ Stopped'
-              : runStats.phase === 'failed' ? '⚠ Error' : 'Ready'}
+              : runStats.phase === 'failed' ? '⚠ Error'
+                : runStats.phase === 'cancelled' ? 'Cancelled' : 'Ready'}
           </span>
         </div>
         <div className="ppe-video-run-stats">
           <span>Sample interval: <strong>{chosenInterval}s</strong></span>
-          <span>Estimated frames: <strong>{plannedFrames?.toLocaleString() ?? 'Reading duration…'}</strong></span>
-          {activeRun && <span>Processed: <strong>{runStats.completed} / {runStats.total || '—'}</strong></span>}
+          {!complete && <span>Estimated frames: <strong>{plannedFrames?.toLocaleString() ?? 'Reading duration…'}</strong></span>}
+          {(activeRun || complete) && <span>Processed: <strong>{runStats.completed} / {runStats.total || '—'}</strong></span>}
         </div>
+        {runStats.phase === 'idle' && plannedFrames != null && (
+          <p className="ppe-video-run-estimate">
+            Illustrative model time: about {formatDuration(plannedFrames * 10)} at 10 seconds per
+            frame. Actual speed varies by model and connection.
+          </p>
+        )}
         {plannedFrames > LARGE_JOB_FRAME_THRESHOLD && !running && runStats.phase === 'idle' && (
           <p className="ppe-video-run-warning">
             This will send {plannedFrames.toLocaleString()} requests. Consider a longer
@@ -233,12 +248,57 @@ export default function VideoSampler({
             <div className="ppe-video-run-stats">
               <span>Successful: <strong>{runStats.success}</strong></span>
               <span>Failed: <strong>{runStats.errors}</strong></span>
-              <span>Estimated remaining: <strong>
+              {running && <span>Estimated remaining: <strong>
                 {runStats.estimatedRemaining == null ? 'Waiting for first frame…'
-                  : formatDuration(runStats.estimatedRemaining)}
-              </strong></span>
+                  : `about ${formatDuration(runStats.estimatedRemaining)}`}
+              </strong></span>}
             </div>
           </>
+        )}
+        {complete && (
+          <div className="ppe-video-summary" aria-label="Completed video analysis summary">
+            <div className="ppe-video-summary-top">
+              <strong>{runStats.completed} / {runStats.total} frames processed</strong>
+              <span>Based on saved model assessments</span>
+            </div>
+            <div className="ppe-video-summary-bar" role="img"
+              aria-label={`${frameSummary.compliant} compliant, ${frameSummary.unverified} unverified, ${frameSummary.flagged} flagged and ${frameSummary.failed} failed frames`}>
+              <span className="is-compliant" style={{ width: `${frameSummary.compliant / totalForBar * 100}%` }} />
+              <span className="is-unverified" style={{ width: `${frameSummary.unverified / totalForBar * 100}%` }} />
+              <span className="is-flagged" style={{ width: `${frameSummary.flagged / totalForBar * 100}%` }} />
+              <span className="is-failed" style={{ width: `${frameSummary.failed / totalForBar * 100}%` }} />
+            </div>
+            <div className="ppe-video-summary-metrics">
+              <div className="ppe-video-summary-metric is-compliant">
+                <span>✓ Compliant frames</span><strong>{frameSummary.compliant}</strong>
+              </div>
+              <div className="ppe-video-summary-metric is-unverified">
+                <span>⚠ Unverified frames</span><strong>{frameSummary.unverified}</strong>
+              </div>
+              <div className="ppe-video-summary-metric is-flagged">
+                <span>⚑ Flagged frames</span><strong>{frameSummary.flagged}</strong>
+              </div>
+              <div className="ppe-video-summary-metric is-incidents">
+                <span>▤ Incidents created</span><strong>{frameSummary.incidentsCreated}</strong>
+              </div>
+            </div>
+            {frameSummary.failed > 0 && (
+              <p className="ppe-video-summary-footnote" role="status">
+                {frameSummary.failed} frame{frameSummary.failed === 1 ? '' : 's'} failed analysis;
+                failed frames are not counted as compliant or unverified.
+              </p>
+            )}
+            <div className="ppe-video-summary-footer">
+              <p>Unverified includes unclear PPE, no-workers results and conflicting model responses.
+                These assessments require appropriate human interpretation.</p>
+              {frameSummary.flagged > 0 && (
+                <button type="button" className="ppe-video-review-button"
+                  onClick={onReviewFlagged} disabled={!onReviewFlagged}>
+                  Review {frameSummary.flagged} flagged frame{frameSummary.flagged === 1 ? '' : 's'} ↓
+                </button>
+              )}
+            </div>
+          </div>
         )}
         {running && <button className="ppe-video-stop-button" type="button"
           disabled={stopRequested.current}

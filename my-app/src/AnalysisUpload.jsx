@@ -39,10 +39,37 @@ function timecode(seconds) {
     .join(':');
 }
 
-function approximateDuration(seconds) {
-  if (seconds < 60) return `about ${Math.round(seconds)} sec`;
-  const minutes = Math.ceil(seconds / 60);
-  return minutes < 60 ? `about ${minutes} min` : `about ${Math.floor(minutes / 60)} hr ${minutes % 60} min`;
+// One video frame belongs to exactly one display category.  Backend incident
+// grouping is intentionally left untouched; only newly created incident IDs
+// are counted in the summary, not repeated/grouped detections.
+function frameOutcome(frame) {
+  if (frame.status === 'error') return 'failed';
+  if (frame.status !== 'completed' || !frame.result) return null;
+  const result = frame.result;
+  const hasViolation = result.overall_status === 'violation'
+    || [result.helmet_violation, result.vest_violation, result.boots_violation].includes('yes');
+  if (hasViolation) return 'flagged';
+  const hasWarnings = Array.isArray(result.validation_warnings)
+    && result.validation_warnings.length > 0;
+  if (result.overall_status === 'compliant' && !hasWarnings) return 'compliant';
+  // Unclear PPE, boots-unverified, no-workers and conflicting model responses
+  // are not counted as compliant.
+  return 'unverified';
+}
+
+function summarizeFrames(frames) {
+  const summary = { compliant: 0, unverified: 0, flagged: 0, failed: 0, incidentsCreated: 0 };
+  const newIncidentIds = new Set();
+  frames.forEach((frame) => {
+    const outcome = frameOutcome(frame);
+    if (outcome) summary[outcome] += 1;
+    if (frame.status === 'completed' && frame.result?.incident_action === 'created'
+      && frame.result.incident_id != null) {
+      newIncidentIds.add(String(frame.result.incident_id));
+    }
+  });
+  summary.incidentsCreated = newIncidentIds.size;
+  return summary;
 }
 
 /** Browser-only preview for the current file. URLs are revoked on replacement/unmount. */
@@ -83,8 +110,10 @@ export default function AnalysisUpload({ onResult }) {
   const [imageResult, setImageResult] = useState(null);
   const [frameHistory, setFrameHistory] = useState([]);
   const [selectedFrameTime, setSelectedFrameTime] = useState(null);
+  const [historyFilter, setHistoryFilter] = useState('all');
   const analysisLock = useRef(false);
   const videoStartRef = useRef(null);
+  const historyRef = useRef(null);
 
   const intervalSeconds = intervalPreset === 'custom' ? Number(customInterval) : Number(intervalPreset);
   const intervalValid = validSamplingInterval(intervalSeconds)
@@ -98,6 +127,10 @@ export default function AnalysisUpload({ onResult }) {
   const videoUrl = useObjectUrl(videoFile);
   const selectedFrame = frameHistory.find((frame) => frame.timestampSeconds === selectedFrameTime)
     || frameHistory[frameHistory.length - 1];
+  const frameSummary = summarizeFrames(frameHistory);
+  const filteredFrames = frameHistory.filter((frame) => historyFilter === 'all'
+    || (historyFilter === 'flagged' && frameOutcome(frame) === 'flagged')
+    || (historyFilter === 'unverified' && frameOutcome(frame) === 'unverified'));
   const frameUrl = useObjectUrl(selectedFrame?.file);
   const currentResult = activeMedia === 'video' ? selectedFrame?.result : imageResult;
   const currentError = activeMedia === 'video' ? selectedFrame?.error : error;
@@ -218,6 +251,7 @@ export default function AnalysisUpload({ onResult }) {
     setImageResult(null);
     setFrameHistory([]);
     setSelectedFrameTime(null);
+    setHistoryFilter('all');
     setVideoDuration(null);
 
     if (!next) {
@@ -254,6 +288,7 @@ export default function AnalysisUpload({ onResult }) {
     setError('');
     setFrameHistory([]);
     setSelectedFrameTime(null);
+    setHistoryFilter('all');
     setVideoDuration(null);
   }
 
@@ -264,6 +299,17 @@ export default function AnalysisUpload({ onResult }) {
       { timestampSeconds: metadata.timestampSeconds, file: frameFile,
         status: 'analysing', result: null, error: '' },
     ]);
+  }
+
+  function reviewFlaggedFrames() {
+    const firstFlagged = frameHistory.find((frame) => frameOutcome(frame) === 'flagged');
+    if (!firstFlagged) return;
+    setHistoryFilter('flagged');
+    setSelectedFrameTime(firstFlagged.timestampSeconds);
+    if (historyRef.current) {
+      historyRef.current.open = true;
+      historyRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   }
 
   return (
@@ -366,19 +412,11 @@ export default function AnalysisUpload({ onResult }) {
           </button>
         </div>
 
-        {activeMedia === 'video' && videoFile && (
+        {activeMedia === 'video' && videoFile && (!intervalValid || largeJob) && (
           <div className="analysis-sampling-estimate" role="status">
             {!intervalValid ? (
               <p className="analysis-error">Enter a whole-number interval between 1 and 300 seconds.</p>
-            ) : estimatedFrames === null ? (
-              <p>Reading video duration to estimate frame count…</p>
-            ) : (
-              <>
-                <strong>{estimatedFrames} frame{estimatedFrames === 1 ? '' : 's'} estimated</strong>
-                <span> for {timecode(videoDuration)} of video at every {intervalSeconds}s</span>
-                <p>Illustrative model time: {approximateDuration(estimatedFrames * 10)} at 10 seconds per frame. Actual speed varies by model and connection.</p>
-              </>
-            )}
+            ) : <strong>{estimatedFrames} frames estimated — large workload</strong>}
             {largeJob && (
               <label className="analysis-large-job-warning">
                 <input type="checkbox" disabled={videoRunning || busy}
@@ -411,6 +449,8 @@ export default function AnalysisUpload({ onResult }) {
         externalFile={videoFile}
         externalIntervalSeconds={intervalSeconds}
         externalDurationSeconds={videoDuration}
+        frameSummary={frameSummary}
+        onReviewFlagged={reviewFlaggedFrames}
         allowLargeWorkload={largeJobConfirmed}
         controlsHidden
         startRef={videoStartRef}
@@ -422,6 +462,7 @@ export default function AnalysisUpload({ onResult }) {
           setActiveMedia('video');
           setFrameHistory([]);
           setSelectedFrameTime(null);
+          setHistoryFilter('all');
           setError('');
         }}
         onFinish={() => setVideoRunning(false)}
@@ -542,15 +583,29 @@ export default function AnalysisUpload({ onResult }) {
         </div>
 
       {activeMedia === 'video' && frameHistory.length > 0 && (
-        <details className="ppe-video-history" open>
+        <details className="ppe-video-history" ref={historyRef} open>
           <summary>Video frame analysis history ({frameHistory.length} frames)</summary>
+          <div className="ppe-history-filters" role="group" aria-label="Filter analysed video frames">
+            {[
+              ['all', 'All frames', frameHistory.length],
+              ['flagged', 'Flagged', frameSummary.flagged],
+              ['unverified', 'Unverified', frameSummary.unverified],
+            ].map(([key, label, count]) => (
+              <button key={key} type="button"
+                aria-pressed={historyFilter === key}
+                className={`ppe-history-filter${historyFilter === key ? ' selected' : ''}`}
+                onClick={() => setHistoryFilter(key)}>
+                {label} <span>{count}</span>
+              </button>
+            ))}
+          </div>
           <div className="ppe-history-scroll">
             <table>
               <thead>
                 <tr><th>Frame</th><th>Helmet</th><th>Vest</th><th>Boots</th><th>Overall</th></tr>
               </thead>
               <tbody>
-                {frameHistory.map((frame) => (
+                {filteredFrames.map((frame) => (
                   <tr key={frame.timestampSeconds}
                     className={selectedFrame?.timestampSeconds === frame.timestampSeconds ? 'ppe-history-selected' : ''}>
                     <td>
@@ -569,6 +624,9 @@ export default function AnalysisUpload({ onResult }) {
                     <td>{frame.result?.processing_seconds != null ? `${frame.result.processing_seconds}s` : '—'}</td>
                   </tr>
                 ))}
+                {filteredFrames.length === 0 && (
+                  <tr><td colSpan="6" className="ppe-history-empty">No frames match this filter yet.</td></tr>
+                )}
               </tbody>
             </table>
           </div>

@@ -164,10 +164,12 @@ export default function VideoSampler({
         const elapsedSeconds = (performance.now() - runStartedAt) / 1000;
         const estimate = elapsedSeconds / completed * (timestamps.length - completed);
         setRunStats((previous) => ({ ...previous, completed, success, errors,
-          estimatedRemaining: Math.round(estimate) }));
+          estimatedRemaining: Math.round(estimate), elapsedSeconds }));
       }
+      const finalElapsedSeconds = (performance.now() - runStartedAt) / 1000;
       setRunStats((previous) => ({ ...previous,
-        phase: stopRequested.current ? 'stopped' : 'complete', estimatedRemaining: 0 }));
+        phase: stopRequested.current ? 'stopped' : 'complete', estimatedRemaining: 0,
+        elapsedSeconds: finalElapsedSeconds }));
       setProgress(stopRequested.current
         ? `Stopped · ${success} analysed, ${errors} errors.`
         : `Completed · ${success} analysed, ${errors} errors.`);
@@ -221,6 +223,22 @@ export default function VideoSampler({
           <span>Sample interval: <strong>{chosenInterval}s</strong></span>
           {!complete && <span>Estimated frames: <strong>{plannedFrames?.toLocaleString() ?? 'Reading duration…'}</strong></span>}
           {(activeRun || complete) && <span>Processed: <strong>{runStats.completed} / {runStats.total || '—'}</strong></span>}
+          {runStats.elapsedSeconds != null &&
+            runStats.completed > 0 &&
+            ['complete', 'stopped'].includes(runStats.phase) && (
+              <>
+                <span>
+                  Total time: <strong>
+                    {formatDuration(runStats.elapsedSeconds)}
+                  </strong>
+                </span>
+                <span>
+                  Avg/frame: <strong>
+                    {(runStats.elapsedSeconds / runStats.completed).toFixed(1)}s
+                  </strong>
+                </span>
+              </>
+            )}
         </div>
         {runStats.phase === 'idle' && plannedFrames != null && (
           <p className="ppe-video-run-estimate">

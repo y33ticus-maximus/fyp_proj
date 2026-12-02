@@ -53,6 +53,29 @@ function incidentDisplayTime(value, fallback = "—") {
   }).format(date);
 }
 
+function incidentDateTimeParts(value, fallback = '—') {
+  const date = value ? new Date(value) : null;
+  if (!date || Number.isNaN(date.getTime())) return { date: '—', time: fallback };
+  const options = { timeZone: 'Asia/Singapore' };
+  return {
+    date: new Intl.DateTimeFormat('en-SG', {
+      ...options, day: 'numeric', month: 'short', year: 'numeric',
+    }).format(date),
+    time: new Intl.DateTimeFormat('en-SG', {
+      ...options, hour: 'numeric', minute: '2-digit', hour12: true,
+    }).format(date).toLowerCase(),
+  };
+}
+
+function IncidentTimeCell({ incident }) {
+  const { date, time } = incidentDateTimeParts(incident.createdAt, incident.time || '—');
+  return <span className="ppe-incident-time-stack">
+    <strong>#{incident.id}</strong>
+    <span className="muted">{date}</span>
+    <span className="muted">{time}</span>
+  </span>;
+}
+
 function matchesPpeCategory(item, category) {
   if (category === 'All') return true;
   const issue = String(item.issue || '').toLowerCase();
@@ -115,6 +138,7 @@ function App() {
   const [detailFrames, setDetailFrames] = useState([]);
   const [selectedEvidenceUrl, setSelectedEvidenceUrl] = useState("");
   const [zoomEvidenceUrl, setZoomEvidenceUrl] = useState("");
+  const [rowMediaPreview, setRowMediaPreview] = useState(null);
   const [reportOpen, setReportOpen] = useState(false);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [detailsError, setDetailsError] = useState("");
@@ -206,6 +230,15 @@ useEffect(() => {
   }, []);
 
   useEffect(() => { localStorage.setItem('theme', theme); }, [theme]);
+
+  useEffect(() => {
+    if (!rowMediaPreview) return;
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setRowMediaPreview(null);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [rowMediaPreview]);
 
   useEffect(() => {
     if (selectedId == null) {
@@ -800,7 +833,7 @@ function workerPpeClass(value) {
           onReset={clearIncidentFilters}
         />
         <p className="muted ppe-history-count">{visibleItems.length} of {activeItems.length} active incidents</p>
-        <div className="table-scroll incident-table-scroll"><table className="incident-management-table"><thead><tr><th>ID / Time</th><th>Location</th><th>Violation</th><th>Severity</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+        <div className="table-scroll incident-table-scroll"><table className="incident-management-table"><thead><tr><th>ID / Time</th><th>Location</th><th>Violation</th><th>Severity</th><th>Status</th><th>Actions</th><th>Media</th></tr></thead><tbody>
           {visibleItems.map((item) => <tr
       key={item.id}
       className={
@@ -813,7 +846,7 @@ function workerPpeClass(value) {
           setSelectedNotificationRowId(item.id);
         }
       }}
-    ><td>#{item.id}<br/><span className="muted ppe-incident-table-date">{incidentDisplayTime(item.createdAt, item.time || '—')}</span></td><td>{item.location}</td><td>{item.issue}{item.detectionCount > 1 && <span className="grouped-count"> · {item.detectionCount} detections</span>}</td><td><span className={`severity ${item.severity.toLowerCase()}`}>{item.severity}</span></td><td><span className={`status ${item.status.toLowerCase()}`}>{item.status === "Review" ? "Under Review" : item.status}</span></td><td className="incident-actions-cell">
+    ><td><IncidentTimeCell incident={item}/></td><td>{item.location}</td><td className="ppe-incident-violation">{item.issue}{item.detectionCount > 1 && <span className="grouped-count"> · {item.detectionCount} detections</span>}</td><td><span className={`severity ${item.severity.toLowerCase()}`}>{item.severity}</span></td><td><span className={`status ${item.status.toLowerCase()}`}>{item.status === "Review" ? "Under Review" : item.status}</span></td><td className="incident-actions-cell">
       <div className="incident-row-actions">
         <button
           type="button"
@@ -835,8 +868,13 @@ function workerPpeClass(value) {
           </button>
         )}
       </div>
+    </td><td className="ppe-incident-media-cell">
+      <IncidentMediaThumbnail incident={item} onOpen={(url) => {
+        if (item.videoName) setSelectedId(item.id);
+        else setRowMediaPreview({ id: item.id, url });
+      }}/>
     </td></tr>)}
-          {visibleItems.length === 0 && <tr><td colSpan="6">No incidents match this filter.</td></tr>}
+          {visibleItems.length === 0 && <tr><td colSpan="7">No incidents match this filter.</td></tr>}
         </tbody></table></div>
       </section>
       )}
@@ -880,14 +918,15 @@ function workerPpeClass(value) {
                   <th>Severity</th>
                   <th>Status</th>
                   <th>Action</th>
+                  <th>Media</th>
                 </tr>
               </thead>
               <tbody>
                 {visibleHistory.map((item) => (
                   <tr key={item.id}>
-                    <td>#{item.id}<br/><span className="muted ppe-incident-table-date">{incidentDisplayTime(item.createdAt, item.time || '—')}</span></td>
+                    <td><IncidentTimeCell incident={item}/></td>
                     <td>{item.location}</td>
-                    <td>
+                    <td className="ppe-incident-violation">
                       {item.issue}
                       {item.detectionCount > 1 && (
                         <span className="grouped-count">
@@ -914,11 +953,17 @@ function workerPpeClass(value) {
                         Details
                       </button>
                     </td>
+                    <td className="ppe-incident-media-cell">
+                      <IncidentMediaThumbnail incident={item} onOpen={(url) => {
+                        if (item.videoName) setSelectedId(item.id);
+                        else setRowMediaPreview({ id: item.id, url });
+                      }}/>
+                    </td>
                   </tr>
                 ))}
                 {visibleHistory.length === 0 && (
                   <tr>
-                    <td colSpan="6" className="ppe-empty-history">
+                    <td colSpan="7" className="ppe-empty-history">
                       No historical records match this filter.
                     </td>
                   </tr>
@@ -1380,6 +1425,32 @@ function workerPpeClass(value) {
           <p>Saved evidence · Press Escape or Close to return to the incident.</p>
         </div>
       )}
+      {rowMediaPreview && (
+        <div
+          className="ppe-evidence-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Saved evidence for incident ${rowMediaPreview.id}`}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setRowMediaPreview(null);
+          }}
+        >
+          <button
+            type="button"
+            className="ppe-lightbox-close"
+            autoFocus
+            onClick={() => setRowMediaPreview(null)}
+          >
+            ✕ Close
+          </button>
+          <EvidenceImage
+            key={rowMediaPreview.url}
+            src={rowMediaPreview.url}
+            alt={`Saved evidence for incident ${rowMediaPreview.id}`}
+          />
+          <p>Saved image evidence · Press Escape or Close to return to the incident list.</p>
+        </div>
+      )}
       <footer>School project prototype · Image/video → FastAPI → configured Ollama · SQLite records · No live camera or Telegram integration</footer>
       </main>
     </div>
@@ -1391,6 +1462,106 @@ function Metric({ title, value, note, symbol, tone = 'green' }) {
     <div className="ppe-command-metric-top"><p className="muted">{title}</p><span className="ppe-command-metric-symbol" aria-hidden="true">{symbol}</span></div>
     <strong>{value}</strong><p className="metric-note">{note}</p>
   </article>;
+}
+
+// Show only previously saved evidence. Video incidents display a representative
+// analysed frame, because the original uploaded video is not retained here.
+// Fetching is deferred until the row comes into view to avoid loading every
+// incident's analysis history when the table opens.
+const incidentThumbnailCache = new Map();
+
+function chooseIncidentEvidence(analyses) {
+  const withEvidence = (Array.isArray(analyses) ? analyses : []).filter((frame) =>
+    typeof frame.evidence_url === 'string' && frame.evidence_url.length > 0);
+  return withEvidence.find((frame) => frame.overall_status === 'violation'
+    || [frame.helmet_violation, frame.vest_violation, frame.boots_violation].includes('yes'))
+    || withEvidence[0] || null;
+}
+
+function IncidentMediaThumbnail({ incident, onOpen }) {
+  const wrapperRef = useRef(null);
+  const initialUrl = incident.evidenceUrl || incidentThumbnailCache.get(incident.id) || '';
+  const [previewUrl, setPreviewUrl] = useState(initialUrl);
+  const [unavailable, setUnavailable] = useState(false);
+  const [loading, setLoading] = useState(!initialUrl);
+
+  useEffect(() => {
+    let cancelled = false;
+    let observer;
+    const cached = incident.evidenceUrl || incidentThumbnailCache.get(incident.id);
+    setPreviewUrl(cached || '');
+    setUnavailable(false);
+    setLoading(!cached);
+    if (cached) return undefined;
+
+    const controller = new AbortController();
+    const loadSavedEvidence = async () => {
+      try {
+        const response = await fetch(`/api/incidents/${incident.id}/analyses`, {
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error('Saved evidence unavailable');
+        const payload = await response.json();
+        const representative = chooseIncidentEvidence(payload.analyses);
+        if (cancelled) return;
+        if (representative) {
+          if (incidentThumbnailCache.size >= 200) {
+            incidentThumbnailCache.delete(incidentThumbnailCache.keys().next().value);
+          }
+          incidentThumbnailCache.set(incident.id, representative.evidence_url);
+          setPreviewUrl(representative.evidence_url);
+        } else {
+          setUnavailable(true);
+        }
+      } catch (error) {
+        if (!cancelled && error.name !== 'AbortError') setUnavailable(true);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    if (typeof IntersectionObserver === 'function' && wrapperRef.current) {
+      observer = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect();
+          loadSavedEvidence();
+        }
+      }, { rootMargin: '160px' });
+      observer.observe(wrapperRef.current);
+    } else {
+      loadSavedEvidence();
+    }
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+      controller.abort();
+    };
+  }, [incident.id, incident.evidenceUrl]);
+
+  const isVideo = Boolean(incident.videoName);
+  return <div className="ppe-incident-media-slot" ref={wrapperRef}>
+    {previewUrl && !unavailable ? (
+      <button
+        type="button"
+        className="ppe-incident-media-button"
+        onClick={() => onOpen(previewUrl)}
+        title={isVideo ? 'Review saved video frames' : 'Enlarge saved image evidence'}
+        aria-label={isVideo
+          ? `Review saved video frames for incident ${incident.id}`
+          : `Enlarge saved evidence for incident ${incident.id}`}
+      >
+        <img src={previewUrl} alt="" loading="lazy"
+          onError={() => { setUnavailable(true); setLoading(false); }}/>
+        <span className="ppe-incident-media-icon" aria-hidden="true">
+          {isVideo ? '▶' : '▣'}
+        </span>
+      </button>
+    ) : (
+      <span className="ppe-incident-media-placeholder" title={loading ? 'Loading saved evidence' : 'No saved evidence available'}>
+        {loading ? 'Loading…' : 'No preview'}
+      </span>
+    )}
+  </div>;
 }
 
 // An older SQLite record can retain a URL even after its JPEG is gone.

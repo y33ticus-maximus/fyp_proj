@@ -22,3 +22,9 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Exclude large test videos
+*.mp4
+*.mov
+*.avi
+*.mkv

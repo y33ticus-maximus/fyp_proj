@@ -820,27 +820,131 @@ button:disabled { opacity: 0.6; cursor: not-allowed; }
 
 .dashboard .incident-management-table {
   width: 100%;
-  min-width: 780px;
+  min-width: 1140px;
   table-layout: fixed;
 }
 
 .dashboard .incident-management-table th:nth-child(1) {
-  width: 10%;
+  width: 9%;
 }
 .dashboard .incident-management-table th:nth-child(2) {
-  width: 15%;
+  width: 14%;
 }
 .dashboard .incident-management-table th:nth-child(3) {
-  width: 37%;
+  width: 34%;
 }
 .dashboard .incident-management-table th:nth-child(4) {
-  width: 11%;
+  width: 10%;
 }
 .dashboard .incident-management-table th:nth-child(5) {
-  width: 8%;
+  width: 10%;
 }
 .dashboard .incident-management-table th:nth-child(6) {
-  width: 19%;
+  width: 12%;
+}
+.dashboard .incident-management-table th:nth-child(7) {
+  width: 11%;
+}
+
+.dashboard .incident-management-table th:nth-child(3),
+.dashboard .incident-management-table td.ppe-incident-violation {
+  text-align: center;
+}
+
+.dashboard .incident-management-table th:nth-child(7),
+.dashboard .incident-management-table td.ppe-incident-media-cell {
+  text-align: center;
+}
+
+.dashboard .incident-management-table td:first-child {
+  padding-left: 8px;
+  padding-right: 5px;
+}
+
+.ppe-incident-time-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.ppe-incident-time-stack .muted {
+  font-size: 12px;
+}
+
+.dashboard .incident-management-table td.ppe-incident-media-cell {
+  padding: 7px 8px;
+}
+
+.ppe-incident-media-slot {
+  display: inline-flex;
+  width: 96px;
+  height: 52px;
+  vertical-align: middle;
+}
+
+.ppe-incident-media-button,
+.ppe-incident-media-placeholder {
+  position: relative;
+  width: 96px;
+  height: 52px;
+  padding: 0;
+  border: 1px solid #d8e1eb;
+  border-radius: 7px;
+  overflow: hidden;
+  background: #edf2f7;
+  color: #53677d;
+}
+
+.ppe-incident-media-button {
+  display: block;
+  cursor: pointer;
+}
+
+.ppe-incident-media-button img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ppe-incident-media-icon {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(12, 27, 43, .75);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.ppe-incident-media-button:hover,
+.ppe-incident-media-button:focus-visible {
+  outline: 2px solid #15803d;
+  outline-offset: 2px;
+}
+
+.ppe-incident-media-placeholder {
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  line-height: 1.2;
+  font-weight: 650;
+}
+
+.ppe-app-shell.dark-theme .ppe-incident-media-placeholder,
+.ppe-app-shell.dark-theme .ppe-incident-media-button {
+  background: #233b50;
+  color: #c3d4e2;
+  border-color: #496178;
 }
 
 .dashboard .incident-management-table td {

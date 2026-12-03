@@ -52,6 +52,11 @@ function SessionBadge({ status }) {
 }
 
 const METRIC_TONES = {
+  "Total sessions": "green",
+  "Active / interrupted": "orange",
+  "Completed": "green",
+  "Cameras used": "blue",
+  "Locations monitored": "purple",
   "Frames analysed": "blue",
   "Flagged frames": "red",
   "Compliant frames": "green",
@@ -64,6 +69,23 @@ const METRIC_TONES = {
 };
 
 const METRIC_PATHS = {
+  "Total sessions": [
+    "M4 5h16v4H4z", "M4 11h16v4H4z", "M4 17h16v3H4z"
+  ],
+  "Active / interrupted": [
+    "M2 12h4l3-7 5 14 3-7h5"
+  ],
+  "Completed": [
+    "M12 2a10 10 0 1 0 0 20a10 10 0 0 0 0-20z",
+    "M7 12l3 3 7-7"
+  ],
+  "Cameras used": [
+    "M3 7h13v12H3z", "M16 10l5-3v12l-5-3"
+  ],
+  "Locations monitored": [
+    "M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z",
+    "M12 7a3 3 0 1 0 0 6a3 3 0 0 0 0-6z"
+  ],
   "Frames analysed": [
     "M3 8h18v12H3z",
     "M8 8l1.5-3h5L16 8",
@@ -148,6 +170,32 @@ function SavedFrameImage({ url }) {
     onError={() => setFailed(true)} />;
 }
 
+function FrameThumbnail({ url }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => setFailed(false), [url]);
+
+  if (!url || failed) {
+    return <span className="ppe-ms-thumb-empty">No image</span>;
+  }
+
+  return <img className="ppe-ms-thumb"
+    src={url}
+    loading="lazy"
+    alt="Saved monitoring frame"
+    onError={() => setFailed(true)} />;
+}
+
+function frameConcerns(frame) {
+  return [
+    ["helmet", "Helmet"],
+    ["vest", "Safety vest"],
+    ["boots", "Boots"],
+  ]
+    .filter(([key]) => frame?.[`${key}_violation`] === "yes")
+    .map(([, name]) => name);
+}
+
 function ppeLabel(value) {
   if (value === "yes") return "Missing / flagged";
   if (value === "no") return "No violation detected";
@@ -182,9 +230,14 @@ export default function MonitoringSessions({
 
   const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
+  const [cameraFilter, setCameraFilter] = useState("all");
+  const [locationFilter, setLocationFilter] = useState("all");
+  const [dateFilter, setDateFilter] = useState("all");
+  const [frameSearch, setFrameSearch] = useState("");
+  const [framePpeFilter, setFramePpeFilter] = useState("all");
+  const [frameEpisodeFilter, setFrameEpisodeFilter] = useState("all");
   const [frameFilter, setFrameFilter] = useState("all");
   const [frameOrder, setFrameOrder] = useState("newest");
-  const [activityTab, setActivityTab] = useState("events");
   const [selectedFrameId, setSelectedFrameId] = useState(null);
   const [eventLimit, setEventLimit] = useState(20);
 
@@ -337,16 +390,58 @@ export default function MonitoringSessions({
     };
   }, [selectedId, refreshKey]);
 
+  const cameraOptions = [...new Set(
+    sessions.map((session) => session.camera).filter(Boolean)
+  )].sort();
+
+  const locationOptions = [...new Set(
+    sessions.map((session) => session.location).filter(Boolean)
+  )].sort();
+
   const visibleSessions = useMemo(() => sessions.filter((session) => {
     if (statusFilter === "active" &&
-        !["running", "interrupted"].includes(session.status)) return false;
-    if (statusFilter === "stopped" && session.status !== "stopped") return false;
+        !["running", "interrupted"].includes(session.status)) {
+      return false;
+    }
+
+    if (statusFilter === "stopped" &&
+        session.status !== "stopped") return false;
+
+    if (cameraFilter !== "all" &&
+        session.camera !== cameraFilter) return false;
+
+    if (locationFilter !== "all" &&
+        session.location !== locationFilter) return false;
+
+    if (dateFilter !== "all") {
+      const started = Date.parse(session.started_at || "");
+      if (!Number.isFinite(started)) return false;
+
+      if (dateFilter === "today") {
+        const sgDay = (date) =>
+          new Intl.DateTimeFormat("sv-SE", {
+            timeZone: "Asia/Singapore",
+            year: "numeric", month: "2-digit", day: "2-digit",
+          }).format(date);
+
+        if (sgDay(new Date(started)) !== sgDay(new Date())) {
+          return false;
+        }
+      } else {
+        const days = dateFilter === "week" ? 7 : 30;
+        if (started < Date.now() - days * 86400000) return false;
+      }
+    }
 
     const term = search.trim().toLowerCase();
     return !term || [
       session.id, session.camera, session.location, session.model,
-    ].some((value) => String(value || "").toLowerCase().includes(term));
-  }), [sessions, statusFilter, search]);
+    ].some((value) =>
+      String(value || "").toLowerCase().includes(term));
+  }), [
+    sessions, statusFilter, search,
+    cameraFilter, locationFilter, dateFilter,
+  ]);
 
   const frames = details?.frames || [];
   const filteredFrames = useMemo(() => frames
@@ -364,14 +459,43 @@ export default function MonitoringSessions({
       : Number(a.frame_sequence || a.id) - Number(b.frame_sequence || b.id)),
     [frames, frameFilter, frameOrder]);
 
-  const pickedFrame = filteredFrames.find(
+  const episodeForFrame = (frame) =>
+    details?.incidents?.find(
+      (incident) =>
+        Number(incident.id) === Number(frame?.incident_id)
+    )?.episode_id || "";
+
+  const displayedFrames = filteredFrames.filter((frame) => {
+    if (framePpeFilter !== "all" &&
+        frame[`${framePpeFilter}_violation`] !== "yes") return false;
+
+    if (frameEpisodeFilter !== "all" &&
+        String(frame.incident_id || "") !== frameEpisodeFilter) {
+      return false;
+    }
+
+    const term = frameSearch.trim().toLowerCase();
+    if (!term) return true;
+
+    return [
+      frame.id, frame.frame_sequence, frame.overall_status,
+      frame.incident_id, episodeForFrame(frame),
+      ...frameConcerns(frame),
+    ].some((value) =>
+      String(value || "").toLowerCase().includes(term));
+  });
+
+  const pickedFrame = displayedFrames.find(
     (frame) => frame.id === selectedFrameId
-  ) || filteredFrames[0] || null;
+  ) || displayedFrames[0] || null;
 
   function openDetails(id) {
     setReportOpen(false);
     setSelectedId(id);
     setFrameFilter("all");
+    setFrameSearch("");
+    setFramePpeFilter("all");
+    setFrameEpisodeFilter("all");
     setFrameOrder("newest");
     setSelectedFrameId(null);
     setEventLimit(20);
@@ -409,25 +533,58 @@ export default function MonitoringSessions({
     {error && <div className="ppe-ms-error" role="alert">{error}</div>}
 
     {!selectedId ? <>
-      <div className="ppe-ms-metrics">
+      <div className="ppe-ms-metrics ppe-ms-overview-metrics">
         <Stat label="Total sessions" value={sessions.length} />
         <Stat label="Active / interrupted" value={activeSessions} />
         <Stat label="Completed" value={
           sessions.filter((item) => item.status === "stopped").length
         } />
+        <Stat label="Cameras used" value={cameraOptions.length} />
+        <Stat label="Locations monitored"
+          value={locationOptions.length} />
       </div>
 
       <section className="panel ppe-ms-panel">
-        <div className="ppe-ms-toolbar">
-          <input type="search" aria-label="Search monitoring sessions"
+        <div className="ppe-ms-toolbar ppe-ms-list-filters">
+          <input type="search"
+            aria-label="Search monitoring sessions"
             placeholder="Search session ID, camera, location or model"
-            value={search} onChange={(e) => setSearch(e.target.value)} />
-          <select aria-label="Filter session status"
-            value={statusFilter}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)} />
+
+          <select value={statusFilter}
+            aria-label="Filter session status"
             onChange={(e) => setStatusFilter(e.target.value)}>
-            <option value="all">All sessions</option>
+            <option value="all">All statuses</option>
             <option value="active">Active / Interrupted</option>
             <option value="stopped">Completed</option>
+          </select>
+
+          <select value={cameraFilter}
+            aria-label="Filter cameras"
+            onChange={(e) => setCameraFilter(e.target.value)}>
+            <option value="all">All cameras</option>
+            {cameraOptions.map((camera) =>
+              <option key={camera} value={camera}>{camera}</option>
+            )}
+          </select>
+
+          <select value={locationFilter}
+            aria-label="Filter locations"
+            onChange={(e) => setLocationFilter(e.target.value)}>
+            <option value="all">All locations</option>
+            {locationOptions.map((location) =>
+              <option key={location} value={location}>{location}</option>
+            )}
+          </select>
+
+          <select value={dateFilter}
+            aria-label="Filter session dates"
+            onChange={(e) => setDateFilter(e.target.value)}>
+            <option value="all">All dates</option>
+            <option value="today">Today</option>
+            <option value="week">Last 7 days</option>
+            <option value="month">Last 30 days</option>
           </select>
         </div>
 
@@ -441,36 +598,48 @@ export default function MonitoringSessions({
             const stats = summaries[item.id];
             return <article className="ppe-ms-session" key={item.id}>
               <div className="ppe-ms-session-head">
-                <div>
-                  <strong>{item.camera || "Unnamed camera"}</strong>
-                  <small>{item.location || "Unspecified location"}</small>
+                <div className="ppe-ms-session-identity">
+                  <span className="ppe-ms-camera-icon" aria-hidden="true">
+                    <MetricIcon label="Cameras used" />
+                  </span>
+                  <div>
+                    <strong>{item.camera || "Unnamed camera"}</strong>
+                    <small>{item.location || "Unspecified location"}</small>
+                  </div>
                 </div>
                 <SessionBadge status={item.status} />
               </div>
 
-              <div className="ppe-ms-meta">
-                <span><b>Session</b> {item.id}</span>
-                <span><b>Started</b> {time(item.started_at)}</span>
-                <span><b>Ended</b> {
-                  item.ended_at ? time(item.ended_at) : "Ongoing"
-                }</span>
-                <span><b>Sampling</b> {
-                  item.sampling_interval_seconds
-                }s</span>
-                <span><b>Model</b> {item.model || "—"}</span>
+              <div className="ppe-ms-session-info">
+                <div><small>Session ID</small>
+                  <strong>{item.id}</strong></div>
+                <div><small>Started</small>
+                  <strong>{time(item.started_at)}</strong></div>
+                <div><small>Ended</small>
+                  <strong>{
+                    item.ended_at ? time(item.ended_at) : "Ongoing"
+                  }</strong></div>
               </div>
 
-              <div className="ppe-ms-session-bottom">
-                <div className="ppe-ms-session-counts">
-                  <span><strong>{stats?.analysed_frames ?? "—"}</strong> frames</span>
-                  <span><strong>{stats?.episode_count ?? "—"}</strong> episodes</span>
-                  <span><strong>{
+              <div className="ppe-ms-session-data">
+                <div><small>Sampling</small>
+                  <strong>{item.sampling_interval_seconds}s</strong></div>
+                <div><small>AI model</small>
+                  <strong>{item.model || "?"}</strong></div>
+                <div><small>Frames</small>
+                  <strong>{stats?.analysed_frames ?? "?"}</strong></div>
+                <div><small>Episodes</small>
+                  <strong>{stats?.episode_count ?? "?"}</strong></div>
+                <div><small>Avg. processing</small>
+                  <strong>{
                     duration(stats?.average_processing_seconds)
-                  }</strong> avg. processing</span>
-                </div>
+                  }</strong></div>
+              </div>
+
+              <div className="ppe-ms-session-action">
                 <button type="button" className="outline-button"
                   onClick={() => openDetails(item.id)}>
-                  View Session Details
+                  View Session Details &rarr;
                 </button>
               </div>
             </article>;
@@ -494,6 +663,10 @@ export default function MonitoringSessions({
       {loading && <p className="muted">Loading session details...</p>}
 
       {session && <>
+
+        {/* ppe-ms-layout-v3 */}
+        <div className="ppe-ms-detail-top">
+          <div className="ppe-ms-detail-summary">
         <section className="panel ppe-ms-panel">
           <div className="ppe-ms-session-head">
             <div>
@@ -525,7 +698,11 @@ export default function MonitoringSessions({
           </div>
         </section>
 
-        <h3 className="ppe-ms-section-title">Session Performance</h3>
+        
+          </div>
+
+          <div className="ppe-ms-detail-performance">
+
         <div className="ppe-ms-metrics ppe-ms-metrics-detail">
           <Stat label="Frames analysed" value={statistics.analysed_frames} />
           <Stat label="Flagged frames" value={statistics.flagged_frames} />
@@ -544,9 +721,13 @@ export default function MonitoringSessions({
           } note="Typical frame time" />
         </div>
 
-        <div className="ppe-ms-compact-grid">
-          <div className="ppe-ms-compact-left">
-        <section className="panel ppe-ms-panel">
+        
+          </div>
+        </div>
+
+        <div className="ppe-ms-triple-grid">
+          <div className="ppe-ms-section-card">
+<section className="panel ppe-ms-panel">
           <h3>Frame Assessment Breakdown</h3>
           <div className="ppe-ms-breakdown">
             {[
@@ -572,8 +753,10 @@ export default function MonitoringSessions({
             ))}
           </div>
         </section>
+          </div>
 
-        <h3 className="ppe-ms-section-title">
+          <div className="ppe-ms-section-card">
+<h3 className="ppe-ms-section-title">
           Grouped PPE Incidents ({incidents.length})
         </h3>
         <section className="panel ppe-ms-panel">
@@ -618,32 +801,10 @@ export default function MonitoringSessions({
             </article>
           ))}
         </section>
-
           </div>
 
-          <div className="ppe-ms-compact-right">
-            <div className="ppe-ms-activity-tabs"
-              role="tablist" aria-label="Session activity views">
-              <button type="button" role="tab"
-                aria-selected={activityTab === "events"}
-                className={activityTab === "events" ? "active" : ""}
-                onClick={() => setActivityTab("events")}>
-                Event Timeline ({events.length})
-              </button>
-              <button type="button" role="tab"
-                aria-selected={activityTab === "frames"}
-                className={activityTab === "frames" ? "active" : ""}
-                onClick={() => setActivityTab("frames")}>
-                Frame Observations ({frames.length})
-              </button>
-            </div>
-
-            <div role="tabpanel" className={
-              activityTab === "events"
-                ? "ppe-ms-tab-body"
-                : "ppe-ms-tab-body ppe-ms-tab-hidden"
-            }>
-        <h3 className="ppe-ms-section-title">
+          <div className="ppe-ms-section-card">
+<h3 className="ppe-ms-section-title">
           Session Event Timeline ({events.length})
         </h3>
         <section className="panel ppe-ms-panel">
@@ -681,128 +842,210 @@ export default function MonitoringSessions({
             Showing up to 500 most recent saved events.
           </p>}
         </section>
+          </div>
+        </div>
 
+        <section className="panel ppe-ms-panel ppe-ms-frames-full">
+          <div className="ppe-ms-frames-heading">
+            <div>
+              <h3>Frame Observations ({frames.length})</h3>
+              <p className="muted">
+                Review saved frame assessments and their evidence.
+              </p>
             </div>
+            <small>Latest 500 saved frames per session</small>
+          </div>
 
-            <div role="tabpanel" className={
-              activityTab === "frames"
-                ? "ppe-ms-tab-body"
-                : "ppe-ms-tab-body ppe-ms-tab-hidden"
-            }>
-        <h3 className="ppe-ms-section-title">
-          Chronological Frame Observations
-        </h3>
-        <section className="panel ppe-ms-panel">
-          <div className="ppe-ms-toolbar">
-            <select aria-label="Filter frame assessments"
-              value={frameFilter}
+          <div className="ppe-ms-toolbar ppe-ms-frame-filters">
+            <input type="search"
+              aria-label="Search saved frames"
+              placeholder="Search frame, episode or PPE concern"
+              value={frameSearch}
+              onChange={(e) => setFrameSearch(e.target.value)} />
+
+            <select value={frameFilter}
+              aria-label="Filter frame results"
               onChange={(e) => setFrameFilter(e.target.value)}>
-              <option value="all">All frames</option>
+              <option value="all">All results</option>
               <option value="violation">Flagged</option>
               <option value="unverified">Unverified / Other</option>
               <option value="compliant">Compliant</option>
             </select>
-            <select aria-label="Sort frame observations"
-              value={frameOrder}
+
+            <select value={framePpeFilter}
+              aria-label="Filter PPE concerns"
+              onChange={(e) => setFramePpeFilter(e.target.value)}>
+              <option value="all">All concerns</option>
+              <option value="helmet">Helmet</option>
+              <option value="vest">Safety vest</option>
+              <option value="boots">Boots</option>
+            </select>
+
+            <select value={frameEpisodeFilter}
+              aria-label="Filter violation episodes"
+              onChange={(e) => setFrameEpisodeFilter(e.target.value)}>
+              <option value="all">All episodes</option>
+              {incidents.filter(
+                (item) => item.episode_id
+              ).map((item) => (
+                <option key={item.id} value={String(item.id)}>
+                  {item.episode_id}
+                </option>
+              ))}
+            </select>
+
+            <select value={frameOrder}
+              aria-label="Sort saved frames"
               onChange={(e) => setFrameOrder(e.target.value)}>
               <option value="newest">Newest first</option>
               <option value="oldest">Oldest first</option>
             </select>
           </div>
 
-          <p className="muted">
-            {filteredFrames.length} matching frames ·
-            Latest 500 saved observations available per session.
+          <p className="muted ppe-ms-frame-count">
+            {displayedFrames.length} matching frames
           </p>
 
-          <div className="ppe-ms-frame-layout">
-            <div className="ppe-ms-frame-list">
-              {filteredFrames.map((frame) => (
-                <button type="button" key={frame.id}
-                  className={`ppe-ms-frame-item ${
-                    pickedFrame?.id === frame.id ? "selected" : ""
-                  }`}
-                  onClick={() => setSelectedFrameId(frame.id)}>
-                  <span>
-                    <strong>Frame #{frame.frame_sequence || frame.id}</strong>
-                    <small>{time(frame.captured_at || frame.analyzed_at)}</small>
-                  </span>
-                  <span className={`ppe-ms-frame-status ${
-                    frame.overall_status
-                  }`}>{title(frame.overall_status)}</span>
-                </button>
-              ))}
-              {!filteredFrames.length && (
-                <p className="ppe-ms-empty">
-                  No saved frames match this filter.
-                </p>
-              )}
-            </div>
+          <div className="ppe-ms-frames-table-scroll">
+            <table className="ppe-ms-frames-table">
+              <thead>
+                <tr>
+                  <th>Frame</th>
+                  <th>Timestamp</th>
+                  <th>Result</th>
+                  <th>PPE concerns</th>
+                  <th>Episode</th>
+                  <th>Thumbnail</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {displayedFrames.map((frame) => (
+                  <tr key={frame.id}>
+                    <td><strong>
+                      #{frame.frame_sequence || frame.id}
+                    </strong></td>
+                    <td>{time(frame.captured_at || frame.analyzed_at)}</td>
+                    <td>
+                      <span className={
+                        `ppe-ms-frame-status ${frame.overall_status}`
+                      }>
+                        {title(frame.overall_status)}
+                      </span>
+                    </td>
+                    <td>{frameConcerns(frame).join(", ") || "?"}</td>
+                    <td>{episodeForFrame(frame) || "?"}</td>
+                    <td>
+                      <FrameThumbnail url={frame.evidence_url} />
+                    </td>
+                    <td>
+                      <button type="button" className="outline-button"
+                        onClick={() => setSelectedFrameId(
+                          (current) =>
+                            current === frame.id ? null : frame.id
+                        )}>
+                        {selectedFrameId === frame.id
+                          ? "Close" : "Inspect"}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
 
-            <div className="ppe-ms-frame-detail">
-              {pickedFrame ? <>
-                <div className="ppe-ms-session-head">
-                  <div>
-                    <h4>Frame #{pickedFrame.frame_sequence || pickedFrame.id}</h4>
-                    <small>{time(
+                {!displayedFrames.length && (
+                  <tr>
+                    <td colSpan="7" className="ppe-ms-empty">
+                      No frames match these filters.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {selectedFrameId != null &&
+            displayedFrames.some(
+              (frame) => frame.id === selectedFrameId
+            ) && pickedFrame && (
+            <div className="ppe-ms-frame-inspector">
+              <div className="ppe-ms-inspector-heading">
+                <div>
+                  <h4>
+                    Frame #{pickedFrame.frame_sequence || pickedFrame.id}
+                  </h4>
+                  <small>
+                    {time(
                       pickedFrame.captured_at || pickedFrame.analyzed_at
-                    )}</small>
-                  </div>
-                  <span className={`ppe-ms-frame-status ${
-                    pickedFrame.overall_status
-                  }`}>{title(pickedFrame.overall_status)}</span>
+                    )}
+                  </small>
                 </div>
+                <button type="button" className="outline-button"
+                  onClick={() => setSelectedFrameId(null)}>
+                  Close Preview
+                </button>
+              </div>
 
+              <div className="ppe-ms-inspector-grid">
                 <SavedFrameImage url={pickedFrame.evidence_url} />
 
-                <div className="ppe-ms-frame-ppe">
-                  {["helmet", "vest", "boots"].map((item) => (
-                    <div key={item}>
-                      <span>{title(item)}</span>
-                      <strong className={
-                        pickedFrame[`${item}_violation`] || "unclear"
-                      }>{ppeLabel(pickedFrame[`${item}_violation`])}</strong>
-                    </div>
-                  ))}
-                </div>
+                <div className="ppe-ms-frame-detail">
+                  <span className={
+                    `ppe-ms-frame-status ${pickedFrame.overall_status}`
+                  }>
+                    {title(pickedFrame.overall_status)}
+                  </span>
 
-                <div className="ppe-ms-meta">
-                  <span><b>Workers</b> {
-                    pickedFrame.worker_count ?? "—"
-                  }</span>
-                  <span><b>Processing</b> {
-                    duration(pickedFrame.processing_seconds)
-                  }</span>
-                  <span><b>Capture</b> {
-                    title(pickedFrame.capture_mode || "automatic")
-                  }</span>
+                  <div className="ppe-ms-frame-ppe">
+                    {["helmet", "vest", "boots"].map((item) => (
+                      <div key={item}>
+                        <span>{title(item)}</span>
+                        <strong className={
+                          pickedFrame[`${item}_violation`] || "unclear"
+                        }>
+                          {ppeLabel(
+                            pickedFrame[`${item}_violation`]
+                          )}
+                        </strong>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="ppe-ms-meta">
+                    <span>
+                      <b>Workers</b> {
+                        pickedFrame.worker_count ?? "?"
+                      }
+                    </span>
+                    <span>
+                      <b>Processing</b> {
+                        duration(pickedFrame.processing_seconds)
+                      }
+                    </span>
+                    <span>
+                      <b>Capture</b> {
+                        title(pickedFrame.capture_mode || "automatic")
+                      }
+                    </span>
+                  </div>
+
+                  {pickedFrame.error_text && (
+                    <p className="ppe-ms-error">
+                      {pickedFrame.error_text}
+                    </p>
+                  )}
+
                   {pickedFrame.incident_id && (
-                    <span><b>Incident</b> #{pickedFrame.incident_id}</span>
+                    <button type="button" className="outline-button"
+                      onClick={() => onOpenIncident?.(
+                        pickedFrame.incident_id
+                      )}>
+                      Open Linked Incident
+                    </button>
                   )}
                 </div>
-
-                {pickedFrame.error_text && (
-                  <p className="ppe-ms-error">
-                    {pickedFrame.error_text}
-                  </p>
-                )}
-                {pickedFrame.incident_id && (
-                  <button type="button" className="outline-button"
-                    onClick={() => onOpenIncident?.(
-                      pickedFrame.incident_id
-                    )}>
-                    Open Linked Incident
-                  </button>
-                )}
-              </> : <p className="ppe-ms-empty">
-                Select a saved frame to inspect its PPE assessment.
-              </p>}
+              </div>
             </div>
-          </div>
+          )}
         </section>
-            </div>
-          </div>
-        </div>
       </>}
     </>}
 

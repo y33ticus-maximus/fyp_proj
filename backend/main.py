@@ -536,3 +536,7 @@ install_live_frame_routes(
     extract_response, validated_overall_status,
     EVIDENCE_DIR,
 )
+
+# Read-only Live Monitoring Session PDF export.
+from session_reporting import install_session_report_routes
+install_session_report_routes(app, STORE, EVIDENCE_DIR)

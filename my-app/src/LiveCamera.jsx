@@ -42,7 +42,7 @@ function displaySeconds(value) {
     : "—";
 }
 
-export default function LiveCamera({ onResult, onOpenIncidents }) {
+export default function LiveCamera({ onResult, onOpenIncidents, onOpenSession }) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const sessionRef = useRef(null);
@@ -781,6 +781,11 @@ export default function LiveCamera({ onResult, onOpenIncidents }) {
           <button type="button" className="outline-button"
             onClick={onOpenIncidents}>
             Open Incident Management
+          </button>
+          <button type="button" className="outline-button"
+            disabled={!session?.id}
+            onClick={() => onOpenSession?.(session.id)}>
+            View Session Details
           </button>
         </div>
       </div>

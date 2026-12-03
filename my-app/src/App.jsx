@@ -3,6 +3,8 @@ import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianG
 import "./App.css";
 import AnalysisUpload from "./AnalysisUpload";
 import ReportPreview from "./ReportPreview";
+import LiveCamera from "./LiveCamera";
+import MonitoringSessions from "./MonitoringSessions";
 
 // The previous browser data is read only for one-way migration into SQLite.
 // It is not deleted or overwritten, so you can recover it if needed.
@@ -127,6 +129,7 @@ function App() {
   const [ppeFilter, setPpeFilter] = useState('All');
   const [incidentSort, setIncidentSort] = useState('newest');
   const [activePage, setActivePage] = useState("dashboard");
+  const [sessionToOpen, setSessionToOpen] = useState(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
   const [selectedNotificationRowId, setSelectedNotificationRowId] = useState(null);
@@ -611,6 +614,8 @@ function workerPpeClass(value) {
           {[
             ['dashboard', 'Overview', '▦'],
             ['analysis', 'AI analysis', '◈'],
+            ['live', 'Live Camera', '◉'],
+            ['sessions', 'Monitoring Sessions', '\u25a6'],
             ['incidents', 'Incident management', '▤'],
             ['history', 'Incident history', '◷'],
             ['analytics', 'Monitoring analytics', '▥'],
@@ -622,6 +627,7 @@ function workerPpeClass(value) {
               aria-current={activePage === id ? 'page' : undefined}
               onClick={() => {
                 setActivePage(id);
+                if (id === 'sessions') setSessionToOpen(null);
                 setSidebarOpen(false);
               }}
             >
@@ -689,6 +695,25 @@ function workerPpeClass(value) {
 
       {storageError && <div className="feedback" role="alert">{storageError}<button className="text-button" onClick={() => setStorageError("")}>Dismiss</button></div>}
       {message && <div className="feedback" role="status">{message}<button className="text-button" onClick={() => setMessage("")}>Dismiss</button></div>}
+
+      <div className={activePage === 'live' ? '' : 'ppe-hidden-panel'}>
+        <LiveCamera
+          onResult={refreshData}
+          onOpenIncidents={() => openIncidentQueue()}
+          onOpenSession={(id) => { setSessionToOpen(id); setActivePage("sessions"); }}
+        />
+      </div>
+
+      {activePage === 'sessions' && (
+        <MonitoringSessions
+          initialSessionId={sessionToOpen}
+          onOpenLive={() => setActivePage('live')}
+          onOpenIncident={(id) => {
+            setSelectedId(Number(id));
+            setActivePage('incidents');
+          }}
+        />
+      )}
 
       {activePage === 'dashboard' && (
         <>
@@ -1451,7 +1476,7 @@ function workerPpeClass(value) {
           <p>Saved image evidence · Press Escape or Close to return to the incident list.</p>
         </div>
       )}
-      <footer>School project prototype · Image/video → FastAPI → configured Ollama · SQLite records · No live camera or Telegram integration</footer>
+      <footer>School project prototype · Image/video → FastAPI → configured Ollama · SQLite records · Live camera monitoring - No Telegram integration</footer>
       </main>
     </div>
   );

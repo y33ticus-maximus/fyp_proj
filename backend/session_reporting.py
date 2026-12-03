@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
+from statistics import median
 import json
 from xml.sax.saxutils import escape
 
@@ -216,6 +217,24 @@ def session_data(store, session_id):
             """, (session_id,))
         ]
 
+
+    successful_times = []
+    for frame in frames:
+        value = frame.get("processing_seconds")
+        if value is None or frame.get("overall_status") == "error":
+            continue
+        try:
+            seconds = float(value)
+            if 0 <= seconds < float("inf"):
+                successful_times.append(seconds)
+        except (ValueError, TypeError):
+            continue
+
+    metrics["median_seconds"] = (
+        median(successful_times) if successful_times else None
+    )
+    metrics["median_sample_count"] = len(successful_times)
+
     return session, metrics, incidents, events, skipped, frames
 
 
@@ -344,6 +363,10 @@ def render_pdf(session, metrics, incidents, events,
          f"{metrics['min_seconds']:.2f} - {metrics['max_seconds']:.2f} seconds"
          if metrics["min_seconds"] is not None
          and metrics["max_seconds"] is not None
+         else "Not available"),
+        ("Median successful processing",
+         f"{metrics['median_seconds']:.2f} seconds"
+         if metrics["median_seconds"] is not None
          else "Not available"),
         ("Grouped violation episodes", str(len(incidents))),
     ]
@@ -507,6 +530,15 @@ def render_pdf(session, metrics, incidents, events,
 
 
 def install_session_report_routes(app, store, evidence_dir):
+
+
+    @app.get("/api/live/sessions/{session_id}/processing-metrics")
+    def session_processing_metrics(session_id: str):
+        _, metrics, _, _, _, _ = session_data(store, session_id)
+        return {
+            "median_processing_seconds": metrics["median_seconds"],
+            "successful_samples": metrics["median_sample_count"],
+        }
 
     @app.get("/api/live/sessions/{session_id}/report-options")
     def session_report_options(session_id: str):

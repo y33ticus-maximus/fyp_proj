@@ -51,10 +51,85 @@ function SessionBadge({ status }) {
   </span>;
 }
 
+const METRIC_TONES = {
+  "Frames analysed": "blue",
+  "Flagged frames": "red",
+  "Compliant frames": "green",
+  "Unverified frames": "amber",
+  "Failed analyses": "rose",
+  "Violation episodes": "orange",
+  "Skipped captures": "slate",
+  "Average processing": "teal",
+  "Median processing": "purple",
+};
+
+const METRIC_PATHS = {
+  "Frames analysed": [
+    "M3 8h18v12H3z",
+    "M8 8l1.5-3h5L16 8",
+    "M12 10a3 3 0 1 0 0 6a3 3 0 0 0 0-6z",
+  ],
+  "Flagged frames": [
+    "M4 21V4",
+    "M4 5c5-4 9 4 16 0v10c-7 4-11-4-16 0",
+  ],
+  "Compliant frames": [
+    "M20 7L10 17l-5-5",
+  ],
+  "Unverified frames": [
+    "M12 3L2 21h20L12 3z",
+    "M12 9v5",
+    "M12 18h.01",
+  ],
+  "Failed analyses": [
+    "M12 2a10 10 0 1 0 0 20a10 10 0 0 0 0-20z",
+    "M9 9l6 6",
+    "M15 9l-6 6",
+  ],
+  "Violation episodes": [
+    "M12 3l9 5-9 5-9-5 9-5z",
+    "M3 12l9 5 9-5",
+    "M3 16l9 5 9-5",
+  ],
+  "Skipped captures": [
+    "M3 5l8 7-8 7V5z",
+    "M12 5l8 7-8 7V5z",
+  ],
+  "Average processing": [
+    "M12 2a10 10 0 1 0 0 20a10 10 0 0 0 0-20z",
+    "M12 6v6l4 3",
+  ],
+  "Median processing": [
+    "M4 19v-5",
+    "M8 19V9",
+    "M12 19V5",
+    "M16 19V9",
+    "M20 19v-5",
+    "M2 21h20",
+  ],
+};
+
+function MetricIcon({ label }) {
+  return <svg viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth="1.8"
+    strokeLinecap="round" strokeLinejoin="round"
+    aria-hidden="true">
+    {(METRIC_PATHS[label] || METRIC_PATHS["Frames analysed"])
+      .map((path, index) => <path d={path} key={index} />)}
+  </svg>;
+}
+
 function Stat({ label, value, note }) {
-  return <div className="ppe-ms-stat">
-    <span>{label}</span>
-    <strong>{value ?? "—"}</strong>
+  const tone = METRIC_TONES[label] || "slate";
+
+  return <div className={`ppe-ms-stat ppe-ms-tone-${tone}`}>
+    <div className="ppe-ms-stat-head">
+      <span className="ppe-ms-stat-label">{label}</span>
+      <span className="ppe-ms-icon-chip">
+        <MetricIcon label={label} />
+      </span>
+    </div>
+    <strong>{value ?? "\u2014"}</strong>
     {note && <small>{note}</small>}
   </div>;
 }
@@ -100,6 +175,7 @@ export default function MonitoringSessions({
   const [sessions, setSessions] = useState([]);
   const [summaries, setSummaries] = useState({});
   const [details, setDetails] = useState(null);
+  const [medianSeconds, setMedianSeconds] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
@@ -108,6 +184,7 @@ export default function MonitoringSessions({
   const [search, setSearch] = useState("");
   const [frameFilter, setFrameFilter] = useState("all");
   const [frameOrder, setFrameOrder] = useState("newest");
+  const [activityTab, setActivityTab] = useState("events");
   const [selectedFrameId, setSelectedFrameId] = useState(null);
   const [eventLimit, setEventLimit] = useState(20);
 
@@ -213,6 +290,46 @@ export default function MonitoringSessions({
     setLoading(true);
     void loadDetails();
     const timer = setInterval(loadDetails, 15000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [selectedId, refreshKey]);
+
+  // Median is computed from all saved successful analyses,
+  // not only the latest 500 frames in the viewer.
+  useEffect(() => {
+    if (!selectedId) {
+      setMedianSeconds(null);
+      return undefined;
+    }
+
+    let cancelled = false;
+
+    async function loadMedian() {
+      try {
+        const result = await api(
+          `/api/live/sessions/${
+            encodeURIComponent(selectedId)
+          }/processing-metrics`
+        );
+        if (!cancelled) {
+          setMedianSeconds(result.median_processing_seconds);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setMedianSeconds(null);
+          console.warn("Median processing unavailable:", err);
+        }
+      }
+    }
+
+    void loadMedian();
+
+    const timer = setInterval(() => {
+      if (!document.hidden) void loadMedian();
+    }, 30000);
 
     return () => {
       cancelled = true;
@@ -422,8 +539,13 @@ export default function MonitoringSessions({
           <Stat label="Average processing" value={
             duration(statistics.average_processing_seconds)
           } />
+          <Stat label="Median processing" value={
+            duration(medianSeconds)
+          } note="Typical frame time" />
         </div>
 
+        <div className="ppe-ms-compact-grid">
+          <div className="ppe-ms-compact-left">
         <section className="panel ppe-ms-panel">
           <h3>Frame Assessment Breakdown</h3>
           <div className="ppe-ms-breakdown">
@@ -497,6 +619,30 @@ export default function MonitoringSessions({
           ))}
         </section>
 
+          </div>
+
+          <div className="ppe-ms-compact-right">
+            <div className="ppe-ms-activity-tabs"
+              role="tablist" aria-label="Session activity views">
+              <button type="button" role="tab"
+                aria-selected={activityTab === "events"}
+                className={activityTab === "events" ? "active" : ""}
+                onClick={() => setActivityTab("events")}>
+                Event Timeline ({events.length})
+              </button>
+              <button type="button" role="tab"
+                aria-selected={activityTab === "frames"}
+                className={activityTab === "frames" ? "active" : ""}
+                onClick={() => setActivityTab("frames")}>
+                Frame Observations ({frames.length})
+              </button>
+            </div>
+
+            <div role="tabpanel" className={
+              activityTab === "events"
+                ? "ppe-ms-tab-body"
+                : "ppe-ms-tab-body ppe-ms-tab-hidden"
+            }>
         <h3 className="ppe-ms-section-title">
           Session Event Timeline ({events.length})
         </h3>
@@ -536,6 +682,13 @@ export default function MonitoringSessions({
           </p>}
         </section>
 
+            </div>
+
+            <div role="tabpanel" className={
+              activityTab === "frames"
+                ? "ppe-ms-tab-body"
+                : "ppe-ms-tab-body ppe-ms-tab-hidden"
+            }>
         <h3 className="ppe-ms-section-title">
           Chronological Frame Observations
         </h3>
@@ -647,6 +800,9 @@ export default function MonitoringSessions({
             </div>
           </div>
         </section>
+            </div>
+          </div>
+        </div>
       </>}
     </>}
 

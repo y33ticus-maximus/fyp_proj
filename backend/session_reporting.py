@@ -1,4 +1,4 @@
-﻿"""Read-only PDF reporting for live PPE monitoring sessions."""
+"""Read-only PDF reporting for live PPE monitoring sessions."""
 
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
@@ -39,6 +39,60 @@ def sg_time(value):
 
 def pretty(value):
     return str(value or "Unknown").replace("_", " ").title()
+
+
+def readable_event_details(payload):
+    """Format recorded event metadata for human-readable reports."""
+    if not isinstance(payload, dict):
+        return ""
+
+    ppe_names = {
+        "helmet": "Safety helmet",
+        "vest": "Safety vest",
+        "boots": "Protective boots",
+    }
+    descriptions = []
+
+    for key, value in payload.items():
+        if value is None or value == "":
+            continue
+
+        if key == "concerns":
+            if isinstance(value, (list, tuple)):
+                concerns = value
+            else:
+                raw = str(value).strip()
+                if raw.startswith("[") and raw.endswith("]"):
+                    raw = raw[1:-1]
+                    concerns = [
+                        item.strip().strip("'\\\"")
+                        for item in raw.split(",")
+                    ]
+                else:
+                    concerns = [raw]
+
+            names = [
+                ppe_names.get(str(item).lower(), pretty(item))
+                for item in concerns if str(item).strip()
+            ]
+
+            if names:
+                label = "PPE concern" if len(names) == 1 else "PPE concerns"
+                descriptions.append(f"{label}: {', '.join(names)}")
+
+        elif key == "sampling_interval_seconds":
+            descriptions.append(f"Sampling interval: {value} seconds")
+
+        elif key == "episode_id":
+            descriptions.append(f"Episode ID: {value}")
+
+        elif key == "reason":
+            descriptions.append(f"Reason: {pretty(value)}")
+
+        else:
+            descriptions.append(f"{pretty(key)}: {value}")
+
+    return "; ".join(descriptions)
 
 
 def select_recommendations(frames):
@@ -112,7 +166,11 @@ def session_data(store, session_id):
                 SUM(CASE WHEN overall_status = 'error'
                     THEN 1 ELSE 0 END) AS failed,
                 AVG(CASE WHEN overall_status != 'error'
-                    THEN processing_seconds END) AS avg_seconds
+                    THEN processing_seconds END) AS avg_seconds,
+                MIN(CASE WHEN overall_status != 'error'
+                    THEN processing_seconds END) AS min_seconds,
+                MAX(CASE WHEN overall_status != 'error'
+                    THEN processing_seconds END) AS max_seconds
             FROM analyses WHERE monitoring_session_id = ?
         """, (session_id,)).fetchone())
 
@@ -168,7 +226,7 @@ def render_pdf(session, metrics, incidents, events,
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.platypus import (
         SimpleDocTemplate, Paragraph, Spacer,
-        Table, TableStyle, Image, KeepTogether
+        Table, TableStyle, Image, KeepTogether, CondPageBreak
     )
 
     navy = colors.HexColor("#142d3d")
@@ -202,6 +260,9 @@ def render_pdf(session, metrics, incidents, events,
         return Paragraph(str(value), styles[style])
 
     def section(label):
+        # Start a new page when insufficient room remains
+        # for the heading and beginning of its content.
+        story.append(CondPageBreak(110))
         story.append(p(safe(label), "PPESectionSession"))
 
     def table(rows, widths, header=False):
@@ -279,13 +340,21 @@ def render_pdf(session, metrics, incidents, events,
         ("Skipped captures (event log)", str(skipped)),
         ("Average successful processing",
          f"{avg:.2f} seconds" if avg is not None else "Not available"),
+        ("Successful processing range",
+         f"{metrics['min_seconds']:.2f} - {metrics['max_seconds']:.2f} seconds"
+         if metrics["min_seconds"] is not None
+         and metrics["max_seconds"] is not None
+         else "Not available"),
         ("Grouped violation episodes", str(len(incidents))),
     ]
     story.append(table(outcome_rows, [220, usable - 220]))
     story.append(Spacer(1, 7))
     story.append(p(
         "Frame counts represent model analysis attempts, not unique workers. "
-        "Reported compliance is not a measure of model accuracy.",
+        "Reported compliance is not a measure of model accuracy. "
+        "Sampling interval is the requested capture cadence, not the "
+        "time required for AI inference. Processing may take longer "
+        "than the configured interval.",
         "PPESmallSession"))
 
     section("3. Grouped PPE Incidents")
@@ -322,11 +391,7 @@ def render_pdf(session, metrics, incidents, events,
             try:
                 payload = json.loads(event.get("details_json") or "{}")
                 if isinstance(payload, dict):
-                    detail = ", ".join(
-                        f"{key.replace('_', ' ')}: {value}"
-                        for key, value in payload.items()
-                        if value is not None
-                    )
+                    detail = readable_event_details(payload)
             except (ValueError, TypeError):
                 detail = "Event recorded"
 

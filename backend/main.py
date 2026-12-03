@@ -521,3 +521,18 @@ def migrate_browser_state(payload: BrowserMigration):
         raise HTTPException(413, detail='Too many legacy incidents to import in one request.')
     count = STORE.import_browser_incidents(payload.client_id, payload.items, payload.notifications)
     return {'imported': count}
+
+# PPE_LIVE_SESSION_API_STAGE2A
+from live_sessions import install_live_session_routes
+
+install_live_session_routes(app, STORE, ALLOWED_MODELS)
+
+# PPE_LIVE_FRAME_API_STAGE2B
+from live_frames import install_live_frame_routes
+
+install_live_frame_routes(
+    app, STORE, ALLOWED_MODELS, OLLAMA_BASE_URL,
+    REQUEST_TIMEOUT, PROMPT, normalise_image,
+    extract_response, validated_overall_status,
+    EVIDENCE_DIR,
+)

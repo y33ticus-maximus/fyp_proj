@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import sqlite3
+from live_schema import migrate_live_schema
 
 SGT = timezone(timedelta(hours=8))
 ALERT_STATES = {'violation', 'unclear'}
@@ -48,6 +49,7 @@ class PPEStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.cooldown_seconds = max(0.0, cooldown_seconds)
         self.initialize()
+        migrate_live_schema(self.path)
 
     @contextmanager
     def connect(self):

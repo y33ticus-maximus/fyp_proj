@@ -665,15 +665,29 @@ export default function LiveCamera({ onResult, onOpenIncidents, onOpenSession })
           </div>
 
           <div className="ppe-live-actions">
-            {!cameraReady && !working && (
-              <button type="button" className="outline-button"
-                onClick={async () => {
-                  try { await openCamera(); }
-                  catch (err) { setError(err.message); }
-                }}>
-                Enable Camera
-              </button>
-            )}
+            <button
+              type="button"
+              className={cameraReady
+                ? "outline-button ppe-live-camera-disable"
+                : "outline-button"}
+              disabled={working || busy || stopping || (monitoring && cameraReady)}
+              onClick={async () => {
+                if (cameraReady) {
+                  closeCamera();
+                  setError("");
+                  setNotice("Camera disabled.");
+                } else {
+                  try {
+                    await openCamera();
+                    setNotice("Camera enabled.");
+                  } catch (err) {
+                    setError(err.message);
+                  }
+                }
+              }}
+            >
+              {cameraReady ? "Disable Camera" : "Enable Camera"}
+            </button>
 
             {!monitoring ? (
               <button type="button"

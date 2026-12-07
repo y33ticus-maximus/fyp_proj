@@ -1,0 +1,403 @@
+
+.ppe-live-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.ppe-live-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.ppe-live-heading h2 {
+  margin: 0 0 5px;
+  font-size: 24px;
+}
+
+.ppe-live-heading p {
+  margin: 0;
+}
+
+.ppe-live-status {
+  padding: 7px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.ppe-live-status.running {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.ppe-live-status.interrupted {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.ppe-live-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.ppe-live-video-panel,
+.ppe-live-control-panel {
+  min-width: 0;
+}
+
+.ppe-live-video-wrap {
+  aspect-ratio: 16 / 9;
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #142131;
+}
+
+.ppe-live-video {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}
+
+.ppe-live-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: #dce6ef;
+}
+
+.ppe-live-placeholder > span {
+  font-size: 40px;
+  opacity: 0.6;
+}
+
+.ppe-live-placeholder small {
+  color: #aab9c9;
+}
+
+.ppe-live-camera-tag {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  background: rgba(0, 0, 0, 0.65);
+  color: #b7f7cf;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.ppe-live-two-stats,
+.ppe-live-metrics,
+.ppe-live-lower {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.ppe-live-two-stats {
+  margin-top: 16px;
+}
+
+.ppe-live-two-stats > div,
+.ppe-live-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.ppe-live-two-stats span,
+.ppe-live-metric span,
+.ppe-live-processing span {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.ppe-live-two-stats strong {
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ppe-live-processing {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #dbe3ec;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ppe-live-control-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ppe-live-control-panel h3 {
+  margin: 0;
+}
+
+.ppe-live-control-panel label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ppe-live-control-panel input,
+.ppe-live-control-panel select {
+  width: 100%;
+  min-height: 39px;
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #1e293b;
+  border-radius: 8px;
+  font: inherit;
+}
+
+.ppe-live-control-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.ppe-live-interval {
+  display: flex;
+  gap: 10px;
+  align-items: end;
+}
+
+.ppe-live-interval label {
+  flex: 1;
+  min-width: 0;
+}
+
+.ppe-live-presets {
+  display: flex;
+  gap: 8px;
+}
+
+.ppe-live-presets button {
+  flex: 1;
+}
+
+.ppe-live-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding-top: 5px;
+}
+
+.ppe-live-actions button {
+  width: 100%;
+}
+
+.ppe-live-stop {
+  background: #b91c1c;
+  color: white;
+}
+
+.ppe-live-stop:hover {
+  background: #991b1b;
+}
+
+.ppe-live-metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.ppe-live-metric strong {
+  font-size: 26px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.ppe-live-lower > .panel {
+  min-width: 0;
+}
+
+.ppe-live-result {
+  display: inline-block;
+  margin: 8px 0;
+  padding: 6px 12px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: capitalize;
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.ppe-live-result.compliant {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.ppe-live-result.violation {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.ppe-live-result.unclear,
+.ppe-live-result.boots_unverified {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.ppe-live-ppe-values,
+.ppe-live-session-summary {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 9px 12px;
+  margin: 16px 0;
+  align-items: center;
+}
+
+.ppe-live-ppe-values span {
+  text-transform: capitalize;
+  color: #64748b;
+}
+
+.ppe-live-session-summary span {
+  color: #64748b;
+}
+
+.ppe-live-evidence {
+  width: 100%;
+  max-height: 250px;
+  object-fit: contain;
+  background: #17212e;
+  border-radius: 8px;
+}
+
+.ppe-live-session-id {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.ppe-live-episode {
+  border: 1px solid #fca5a5;
+  background: #fff7f7;
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 14px;
+  color: #7f1d1d;
+}
+
+.ppe-live-episode p {
+  margin: 8px 0;
+}
+
+.ppe-live-error,
+.ppe-live-notice {
+  border-radius: 8px;
+  padding: 12px 14px;
+  font-size: 13px;
+}
+
+.ppe-live-error {
+  background: #fef2f2;
+  color: #991b1b;
+  border: 1px solid #fecaca;
+}
+
+.ppe-live-notice {
+  background: #eff6ff;
+  color: #1e40af;
+  border: 1px solid #bfdbfe;
+}
+
+.ppe-live-disclaimer {
+  font-size: 12px;
+}
+
+/* Dark mode */
+.dashboard.dark-theme .ppe-live-status {
+  background: #334155;
+  color: #e2e8f0;
+}
+
+.dashboard.dark-theme .ppe-live-status.running {
+  background: #174b35;
+  color: #bbf7d0;
+}
+
+.dashboard.dark-theme .ppe-live-status.interrupted {
+  background: #604516;
+  color: #fde68a;
+}
+
+.dashboard.dark-theme .ppe-live-control-panel input,
+.dashboard.dark-theme .ppe-live-control-panel select {
+  background: #172c44;
+  color: #e2e8f0;
+  border-color: #47627b;
+}
+
+.dashboard.dark-theme .ppe-live-two-stats span,
+.dashboard.dark-theme .ppe-live-processing span,
+.dashboard.dark-theme .ppe-live-metric span,
+.dashboard.dark-theme .ppe-live-ppe-values span,
+.dashboard.dark-theme .ppe-live-session-summary span {
+  color: #b6c5d6;
+}
+
+.dashboard.dark-theme .ppe-live-processing {
+  border-color: #36516e;
+}
+
+.dashboard.dark-theme .ppe-live-episode {
+  background: #4b2828;
+  border-color: #934a4a;
+  color: #fecaca;
+}
+
+.dashboard.dark-theme .ppe-live-notice {
+  background: #1d3955;
+  color: #bfdbfe;
+  border-color: #385f87;
+}
+
+.dashboard.dark-theme .ppe-live-error {
+  background: #49292b;
+  color: #fecaca;
+  border-color: #914c52;
+}
+
+@media (max-width: 1100px) {
+  .ppe-live-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .ppe-live-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 700px) {
+  .ppe-live-lower,
+  .ppe-live-two-stats,
+  .ppe-live-control-row {
+    grid-template-columns: 1fr;
+  }
+
+  .ppe-live-metric strong {
+    font-size: 23px;
+  }
+}

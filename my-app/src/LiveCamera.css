@@ -401,3 +401,29 @@
     font-size: 23px;
   }
 }
+
+/* Camera disable button - light and dark mode */
+.ppe-live-actions button.ppe-live-camera-disable,
+.dashboard.dark-theme .ppe-live-actions button.ppe-live-camera-disable {
+  background: #b91c1c;
+  border: 1px solid #b91c1c;
+  color: #ffffff;
+  font-weight: 700;
+  opacity: 1;
+}
+
+.ppe-live-actions button.ppe-live-camera-disable:not(:disabled):hover,
+.dashboard.dark-theme .ppe-live-actions button.ppe-live-camera-disable:not(:disabled):hover {
+  background: #991b1b;
+  border-color: #991b1b;
+  color: #ffffff;
+}
+
+.ppe-live-actions button.ppe-live-camera-disable:disabled,
+.dashboard.dark-theme .ppe-live-actions button.ppe-live-camera-disable:disabled {
+  background: #7f1d1d;
+  border-color: #7f1d1d;
+  color: #ffffff;
+  opacity: 1;
+  cursor: not-allowed;
+}

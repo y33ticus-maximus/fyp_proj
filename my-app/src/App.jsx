@@ -655,7 +655,6 @@ function workerPpeClass(value) {
         <div>
           <p className="eyebrow">SAFETY MONITORING · MANAGER PORTAL</p>
           <h1>PPE Dashboard</h1>
-          <p className="muted">Site overview · Incident management</p>
         </div>
         <div className="header-actions">
           <span className="demo-badge">PROTOTYPE · OLLAMA</span>

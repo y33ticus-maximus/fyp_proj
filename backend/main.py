@@ -219,7 +219,25 @@ def normalise_image(contents: bytes) -> bytes:
         raise ValueError('This file is not a readable image.') from None
 
 
-app = FastAPI(title='PPE Safety Manager', version='0.2.0')
+from contextlib import asynccontextmanager
+
+@asynccontextmanager
+async def telegram_lifespan(app: FastAPI):
+    TELEGRAM_NOTIFIER.start()
+    try:
+        yield
+    finally:
+        TELEGRAM_NOTIFIER.stop()
+
+app = FastAPI(title='PPE Safety Manager', version='0.2.0', lifespan=telegram_lifespan)
+
+# Optional Telegram alerts for newly created PPE violation incidents.
+# Delivery runs in a background thread and does not delay Qwen inference.
+from telegram_notifier import TelegramIncidentNotifier
+
+TELEGRAM_NOTIFIER = TelegramIncidentNotifier(DB_PATH, EVIDENCE_DIR)
+
+
 
 
 @app.get('/api/health')

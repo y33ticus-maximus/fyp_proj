@@ -112,12 +112,26 @@ export default function LiveCamera({ onResult, onOpenIncidents, onOpenSession })
     }
   }
 
+  async function refreshCameraDevices() {
+    if (!navigator.mediaDevices?.enumerateDevices) {
+      throw new Error("Camera enumeration is unavailable.");
+    }
+
+    const list = await navigator.mediaDevices.enumerateDevices();
+    setDevices(
+      list.filter((item) => item.kind === "videoinput")
+    );
+  }
+
   async function openCamera(requestedDeviceId = deviceId) {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error(
-        "Camera access requires localhost or HTTPS and a supported browser."
+        "Camera access requires localhost or HTTPS."
       );
     }
+
+    // Acquire the new source before releasing the old one.
+    const previousStream = streamRef.current;
 
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
@@ -126,31 +140,54 @@ export default function LiveCamera({ onResult, onOpenIncidents, onOpenSession })
         : { width: { ideal: 1280 }, height: { ideal: 720 } },
     });
 
-    streamRef.current?.getTracks().forEach((track) => track.stop());
-    streamRef.current = stream;
-
     const video = videoRef.current;
-    video.srcObject = stream;
-    await video.play();
+
+    if (!video) {
+      stream.getTracks().forEach((track) => track.stop());
+      throw new Error("Camera preview is unavailable.");
+    }
+
+    try {
+      video.srcObject = stream;
+      await video.play();
+    } catch (err) {
+      stream.getTracks().forEach((track) => track.stop());
+      video.srcObject = previousStream || null;
+
+      if (previousStream) {
+        await video.play().catch(() => {});
+      }
+
+      throw err;
+    }
+
+    // Switch succeeded: release the old camera.
+    streamRef.current = stream;
+    previousStream?.getTracks().forEach((track) => track.stop());
 
     const track = stream.getVideoTracks()[0];
-    const selected = track.getSettings().deviceId || "";
-    if (selected) setDeviceId(selected);
+    const selected =
+      track.getSettings().deviceId || requestedDeviceId || "";
+
+    setDeviceId(selected);
 
     track.addEventListener("ended", () => {
       if (streamRef.current !== stream) return;
+
       streamRef.current = null;
       setCameraReady(false);
       setError("Camera disconnected. Monitoring cannot capture frames.");
       void markInterrupted("camera_disconnected");
     });
 
-    const available = await navigator.mediaDevices.enumerateDevices();
-    setDevices(
-      available.filter((item) => item.kind === "videoinput")
-    );
     setCameraReady(true);
     setError("");
+
+    try {
+      await refreshCameraDevices();
+    } catch (err) {
+      console.warn("Could not refresh camera list:", err);
+    }
   }
 
   function logSkippedCapture(reason) {
@@ -365,6 +402,31 @@ export default function LiveCamera({ onResult, onOpenIncidents, onOpenSession })
       setError(err.message);
     }
   }
+
+  // Keep camera options updated when devices are connected.
+  useEffect(() => {
+    const media = navigator.mediaDevices;
+    if (!media?.enumerateDevices) return;
+
+    const update = () => {
+      void media.enumerateDevices()
+        .then((list) => {
+          setDevices(
+            list.filter((item) => item.kind === "videoinput")
+          );
+        })
+        .catch((err) => {
+          console.warn("Camera enumeration failed:", err);
+        });
+    };
+
+    update();
+    media.addEventListener?.("devicechange", update);
+
+    return () => {
+      media.removeEventListener?.("devicechange", update);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -585,10 +647,17 @@ export default function LiveCamera({ onResult, onOpenIncidents, onOpenSession })
               disabled={monitoring || busy || working}
               onChange={async (e) => {
                 const id = e.target.value;
-                setDeviceId(id);
-                if (cameraReady) {
-                  try { await openCamera(id); }
-                  catch (err) { setError(err.message); }
+
+                if (!cameraReady) {
+                  setDeviceId(id);
+                  return;
+                }
+
+                try {
+                  await openCamera(id);
+                  setNotice("Camera source changed successfully.");
+                } catch (err) {
+                  setError("Camera switch failed: " + err.message);
                 }
               }}
             >
@@ -600,6 +669,23 @@ export default function LiveCamera({ onResult, onOpenIncidents, onOpenSession })
               ))}
             </select>
           </label>
+
+          <button
+            type="button"
+            className="outline-button"
+            disabled={busy || working || stopping}
+            onClick={async () => {
+              try {
+                await refreshCameraDevices();
+                setNotice("Camera sources refreshed.");
+                setError("");
+              } catch (err) {
+                setError(err.message);
+              }
+            }}
+          >
+            Refresh Camera Sources
+          </button>
 
           <div className="ppe-live-control-row">
             <label>

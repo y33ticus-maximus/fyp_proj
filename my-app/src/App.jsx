@@ -850,6 +850,7 @@ function workerPpeClass(value) {
 
       {activePage === 'telegram' && (
         <TelegramDeliveries
+          incidents={items}
           onOpenIncident={(id) => {
             const incident = items.find(
               (item) => Number(item.id) === Number(id)

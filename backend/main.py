@@ -558,3 +558,7 @@ install_live_frame_routes(
 # Read-only Live Monitoring Session PDF export.
 from session_reporting import install_session_report_routes
 install_session_report_routes(app, STORE, EVIDENCE_DIR)
+
+# Read-only delivery diagnostics (localhost only).
+from telegram_notifier import install_telegram_status_routes
+install_telegram_status_routes(app, TELEGRAM_NOTIFIER)

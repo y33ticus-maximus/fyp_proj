@@ -5,6 +5,7 @@ import AnalysisUpload from "./AnalysisUpload";
 import ReportPreview from "./ReportPreview";
 import LiveCamera from "./LiveCamera";
 import MonitoringSessions from "./MonitoringSessions";
+import TelegramDeliveries from "./TelegramDeliveries";
 
 // The previous browser data is read only for one-way migration into SQLite.
 // It is not deleted or overwritten, so you can recover it if needed.
@@ -618,6 +619,7 @@ function workerPpeClass(value) {
             ['sessions', 'Monitoring Sessions', '\u25a6'],
             ['incidents', 'Incident management', '▤'],
             ['history', 'Incident history', '◷'],
+            ['telegram', 'Telegram Alerts', '?'],
             ['analytics', 'Monitoring analytics', '▥'],
           ].map(([id, label, glyph]) => (
             <button
@@ -843,6 +845,24 @@ function workerPpeClass(value) {
             <p><strong>How to read these numbers:</strong> Unverified boots: {stats.bootsUnverified} · Unclear: {stats.unclear} · No workers: {stats.noWorkers} · Failed analyses: {stats.failed}. Results span all configured AI models and are not accuracy scores. Unclear and failed assessments do not count as compliant. Earlier imported incidents count towards incidents, but not compliance trends without saved analysis history.</p>
           </div>
         </>
+      )}
+
+
+      {activePage === 'telegram' && (
+        <TelegramDeliveries
+          onOpenIncident={(id) => {
+            const incident = items.find(
+              (item) => Number(item.id) === Number(id)
+            );
+            setSelectedId(Number(id));
+            setActivePage(
+              incident &&
+              ['Resolved', 'Dismissed', 'Archived'].includes(incident.status)
+                ? 'history'
+                : 'incidents'
+            );
+          }}
+        />
       )}
 
       {activePage === 'analytics' && <MonitoringAnalytics />}

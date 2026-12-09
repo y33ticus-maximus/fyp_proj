@@ -180,7 +180,6 @@ export default function TelegramDeliveries({ onOpenIncident }) {
                 <th>Incident</th>
                 <th>Status</th>
                 <th>Attempts</th>
-                <th>Method</th>
                 <th>Last attempt</th>
                 <th>Sent</th>
                 <th>Details</th>
@@ -209,13 +208,6 @@ export default function TelegramDeliveries({ onOpenIncident }) {
 
                   <td>{item.attempts ?? 0}</td>
 
-                  <td>
-                    {item.delivery_method === "sendPhoto"
-                      ? "Photo + text"
-                      : item.delivery_method === "sendMessage"
-                        ? "Text only"
-                        : "?"}
-                  </td>
 
                   <td>{displayTime(item.last_attempt_at)}</td>
                   <td>{displayTime(item.sent_at)}</td>
@@ -233,7 +225,7 @@ export default function TelegramDeliveries({ onOpenIncident }) {
 
               {visible.length === 0 && (
                 <tr>
-                  <td colSpan="7" className="tg-empty">
+                  <td colSpan="6" className="tg-empty">
                     {data
                       ? "No deliveries match this filter."
                       : "Loading delivery records..."}

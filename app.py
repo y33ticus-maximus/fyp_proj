@@ -15,7 +15,7 @@ import streamlit as st
 from PIL import Image, ImageOps
 
 from evaluation import (
-    DATASETS, SCOPES, evidence_rows, full_image_rows, ground_truth, metrics,
+    DATASETS, OUTCOMES, SCOPES, evidence_rows, full_image_rows, ground_truth, metrics,
     model_runs, outcome, prediction, read_csv, reviewed_images, run_diagnostics,
 )
 
@@ -321,53 +321,107 @@ def truth_summary(labels, items):
 def explorer(records, dataset_dir, labels, items, model, scope, *, gallery_only=False):
     st.markdown('<p class="mini-kicker">IMAGE-LEVEL EVIDENCE</p>', unsafe_allow_html=True)
     st.subheader("Find the photographs behind the metrics")
-    outcomes = sorted({r["outcome"] for r in records})
-    c1, c2, c3 = st.columns([1.2, 1, 1])
+
+    # Show every possible outcome, including categories with zero matches.
+    # Empty selection means 'all results', so images are never hidden by default.
+    outcome_counts = Counter(r["outcome"] for r in records)
+    truth_choices = (
+        ["All", "violation", "compliant", "unclear"]
+        if scope == "overall" else ["All", "yes", "no", "unclear"]
+    )
+    truth_labels = (
+        {"All": "All actual labels", "violation": "Violation",
+         "compliant": "Compliant", "unclear": "Unclear"}
+        if scope == "overall" else
+        {"All": "All actual labels", "yes": "Missing PPE (yes)",
+         "no": "No violation (no)", "unclear": "Unclear"}
+    )
+    truth_counts = Counter(r["truth"] for r in records)
+
+    c1, c2, c3 = st.columns([1.35, 1, 1.1])
     with c1:
-        defaults = [x for x in ("FP", "FN", "Error") if x in outcomes] if not gallery_only else []
-        selected_outcomes = st.multiselect("Filter results", outcomes, default=defaults, key=f"outcomes_{model}_{scope}_{gallery_only}")
+        selected_outcomes = st.multiselect(
+            "Filter results",
+            options=list(OUTCOMES),
+            default=[],
+            format_func=lambda status: f"{status} ({outcome_counts[status]})",
+            key=f"explorer_v2_outcomes_{model}_{scope}_{gallery_only}",
+            help="Leave empty to show all outcomes. Counts refer to the selected model and PPE category.",
+        )
     with c2:
-        search = st.text_input("Find filename", placeholder="Search image names", key=f"search_{model}_{scope}_{gallery_only}")
+        search = st.text_input(
+            "Find filename",
+            placeholder="Search image names",
+            key=f"explorer_v2_search_{model}_{scope}_{gallery_only}",
+        )
     with c3:
-        truth_choice = st.selectbox("Actual label", ["All", "violation", "compliant", "yes", "no", "unclear"], key=f"actual_{model}_{scope}_{gallery_only}")
-    filtered = [r for r in records if (not selected_outcomes or r["outcome"] in selected_outcomes)
-                and search.lower() in r["image"].lower()
-                and (truth_choice == "All" or r["truth"] == truth_choice)]
-    filtered.sort(key=lambda r: ({"FN":0, "FP":1, "Error":2, "Unclear":3, "TP":4, "TN":5}.get(r["outcome"],6), r["image"]))
-    st.caption(f"Showing {len(filtered)} of {len(records)} image records. TP/TN = correct; FP = false alert; FN = missed violation.")
+        truth_choice = st.selectbox(
+            "Actual label",
+            truth_choices,
+            format_func=lambda value: (
+                f"{truth_labels[value]} ({len(records) if value == 'All' else truth_counts[value]})"
+            ),
+            key=f"explorer_v2_actual_{model}_{scope}_{gallery_only}",
+        )
+
+    search_text = search.strip().casefold()
+    filtered = [
+        r for r in records
+        if (not selected_outcomes or r["outcome"] in selected_outcomes)
+        and search_text in r["image"].casefold()
+        and (truth_choice == "All" or r["truth"] == truth_choice)
+    ]
+    order = {
+        "FN": 0, "FP": 1, "Error": 2, "No prediction": 3,
+        "Unclear": 4, "Unscored ground truth": 5, "TP": 6, "TN": 7,
+    }
+    filtered.sort(key=lambda r: (order.get(r["outcome"], 8), r["image"]))
+    missing_count = sum(r["model_row"] is None for r in records)
+    st.caption(
+        f"Showing {len(filtered)} of {len(records)} verified images"
+        f" · {missing_count} without a saved model prediction."
+        " TP/TN = correct; FP = false alert; FN = missed violation."
+        " Unscored ground truth means the manual label is not decisive."
+    )
+
     if not filtered:
-        st.info("No images match these filters. Try clearing the result filter.")
+        st.info("No images match these filters. Clear the result selections, filename search, or actual-label filter.")
         return
-    gallery_key=f"gallery_{model}_{scope}_{gallery_only}"
-    gallery_page_key=f"page_{model}_{scope}_{gallery_only}"
+
+    gallery_key = f"gallery_{model}_{scope}_{gallery_only}"
+    gallery_page_key = f"page_{model}_{scope}_{gallery_only}"
     st.divider()
     st.markdown("**Browse image gallery** · click Inspect to open the full evidence")
     page_size = 9
-    pages = max(1, (len(filtered)+page_size-1)//page_size)
+    pages = max(1, (len(filtered) + page_size - 1) // page_size)
     if not 1 <= st.session_state.get(gallery_page_key, 1) <= pages:
-        st.session_state[gallery_page_key]=1
-    page = st.number_input("Gallery page", min_value=1, max_value=pages, step=1, key=gallery_page_key)
-    current=filtered[(page-1)*page_size:page*page_size]
-    for idx in range(0,len(current),3):
-        cols=st.columns(3, gap="medium")
-        for col, row in zip(cols,current[idx:idx+3]):
+        st.session_state[gallery_page_key] = 1
+    page = st.number_input(
+        "Gallery page", min_value=1, max_value=pages, step=1,
+        key=gallery_page_key,
+    )
+    current = filtered[(page - 1) * page_size:page * page_size]
+    for idx in range(0, len(current), 3):
+        cols = st.columns(3, gap="medium")
+        for col, row in zip(cols, current[idx:idx + 3]):
             with col:
                 with st.container(border=True):
-                    image_render(dataset_dir,row["image"])
-                    st.markdown(chip(row["outcome"]),unsafe_allow_html=True)
-                    st.markdown(f"**Actual:** `{row['truth']}`  ·  **Predicted:** `{row['prediction']}`")
+                    image_render(dataset_dir, row["image"])
+                    st.markdown(chip(row["outcome"]), unsafe_allow_html=True)
+                    st.markdown(
+                        f"**Actual:** `{row['truth']}`  ·  **Predicted:** `{row['prediction']}`"
+                    )
                     st.caption(row["image"][:61])
                     if st.button(
                         "Inspect image",
                         key=f"inspect_{model}_{scope}_{gallery_only}_{row['image']}",
                         use_container_width=True,
                     ):
-                        st.session_state[gallery_key]=row["image"]
+                        st.session_state[gallery_key] = row["image"]
                         inspect_image_dialog(
                             filtered, dataset_dir, items, model,
                             gallery_key, gallery_page_key,
                         )
-
 
 def overview(dataset_dir, labels, runs, items, scope, preferred):
     st.markdown('<p class="mini-kicker">MODEL PERFORMANCE</p>', unsafe_allow_html=True)
@@ -852,7 +906,7 @@ elif view=="Evidence Explorer":
         st.info("This benchmark has verified images but no saved predictions yet.")
         ground_truth_gallery(dataset_dir,labels,items)
     else:
-        rows=evidence_rows(labels,runs[preferred],scope,items)
+        rows=full_image_rows(labels,runs[preferred],scope,items)
         explorer(rows,dataset_dir,labels,items,preferred,scope)
 elif view=="Model Insights":
     model_insights(dataset_dir,labels,runs,items,scope)

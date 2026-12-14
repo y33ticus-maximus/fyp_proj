@@ -1899,7 +1899,6 @@ function MonitoringAnalytics() {
 function AnalyticsMetric({ title, value, note }) {
   return <article className="ppe-analytics-metric"><p>{title}</p><strong>{value}</strong><small>{note}</small></article>;
 }
-e
 
 // Only this small wrapper is new. The original Dashboard remains unchanged.
 function App() {

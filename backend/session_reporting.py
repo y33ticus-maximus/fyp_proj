@@ -9,6 +9,7 @@ from xml.sax.saxutils import escape
 from fastapi import HTTPException, Response
 from pydantic import BaseModel, Field
 from reporting import saved_evidence_path
+from evidence_store import available_evidence
 
 SGT = timezone(timedelta(hours=8))
 MAX_EVIDENCE = 6
@@ -545,9 +546,7 @@ def install_session_report_routes(app, store, evidence_dir):
         session, _, _, _, _, frames = session_data(store, session_id)
         available = [
             frame for frame in frames
-            if saved_evidence_path(
-                frame.get("evidence_url"), evidence_dir
-            ) is not None
+            if available_evidence(frame.get("evidence_url"), evidence_dir)
         ]
         recent = available[:250]
         return {
@@ -580,8 +579,7 @@ def install_session_report_routes(app, store, evidence_dir):
                 raise HTTPException(
                     400, detail="A frame does not belong to this session."
                 )
-            if saved_evidence_path(frame.get("evidence_url"),
-                                   evidence_dir) is None:
+            if not available_evidence(frame.get("evidence_url"), evidence_dir):
                 raise HTTPException(
                     400, detail="Selected evidence is unavailable."
                 )

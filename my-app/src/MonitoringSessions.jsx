@@ -186,6 +186,36 @@ function FrameThumbnail({ url }) {
     onError={() => setFailed(true)} />;
 }
 
+// PPE_SESSION_CARD_TIMELINE_PREVIEW_V1
+function SessionCardPreview({ url, camera }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [url]);
+
+  return (
+    <div className="ppe-ms-card-preview">
+      {url && !failed ? (
+        <img
+          src={url}
+          alt={`Saved monitoring frame from ${camera || "camera"}`}
+          loading="lazy"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <div className="ppe-ms-card-preview-empty">
+          <MetricIcon label="Cameras used" />
+          <span>No saved preview</span>
+        </div>
+      )}
+      <span className="ppe-ms-card-camera-tag">
+        {camera || "Camera"}
+      </span>
+    </div>
+  );
+}
+
 function frameConcerns(frame) {
   return [
     ["helmet", "Helmet"],
@@ -276,7 +306,7 @@ export default function MonitoringSessions({
           const batch = list.slice(i, i + 4);
           const results = await Promise.allSettled(
             batch.map((session) => api(
-              `/api/live/sessions/${encodeURIComponent(session.id)}?frame_limit=1`
+              `/api/live/sessions/${encodeURIComponent(session.id)}?frame_limit=12`
             ))
           );
           if (cancelled) return;
@@ -285,7 +315,16 @@ export default function MonitoringSessions({
             const next = { ...previous };
             results.forEach((result, index) => {
               if (result.status === "fulfilled") {
-                next[batch[index].id] = result.value.statistics || {};
+                const savedFrames = Array.isArray(result.value.frames)
+                  ? result.value.frames : [];
+                const preview = savedFrames.find(
+                  (frame) => typeof frame?.evidence_url === "string"
+                    && frame.evidence_url.length > 0
+                );
+                next[batch[index].id] = {
+                  ...(result.value.statistics || {}),
+                  __previewUrl: preview?.evidence_url || "",
+                };
               }
             });
             return next;
@@ -597,28 +636,50 @@ export default function MonitoringSessions({
           {visibleSessions.map((item) => {
             const stats = summaries[item.id];
             return <article className="ppe-ms-session" key={item.id}>
-              <div className="ppe-ms-session-head">
-                <div className="ppe-ms-session-identity">
-                  <span className="ppe-ms-camera-icon" aria-hidden="true">
-                    <MetricIcon label="Cameras used" />
-                  </span>
-                  <div>
-                    <strong>{item.camera || "Unnamed camera"}</strong>
-                    <small>{item.location || "Unspecified location"}</small>
+              <div className="ppe-ms-card-top">
+                <div className="ppe-ms-card-identity">
+                  <SessionCardPreview
+                    url={stats?.__previewUrl}
+                    camera={item.camera}
+                  />
+                  <div className="ppe-ms-card-name">
+                    <h3>{item.camera || "Unnamed camera"}</h3>
+                    <small>
+                      {item.location || "Unspecified location"}
+                    </small>
                   </div>
                 </div>
-                <SessionBadge status={item.status} />
-              </div>
 
-              <div className="ppe-ms-session-info">
-                <div><small>Session ID</small>
-                  <strong>{item.id}</strong></div>
-                <div><small>Started</small>
-                  <strong>{time(item.started_at)}</strong></div>
-                <div><small>Ended</small>
-                  <strong>{
-                    item.ended_at ? time(item.ended_at) : "Ongoing"
-                  }</strong></div>
+                <div className="ppe-ms-card-timeline"
+                  aria-label="Session start and end timeline">
+                  <div className="ppe-ms-card-timeline-event ended">
+                    <span className="ppe-ms-card-timeline-dot" />
+                    <div>
+                      <small>Ended</small>
+                      <strong>
+                        {item.ended_at
+                          ? time(item.ended_at)
+                          : "Ongoing"}
+                      </strong>
+                    </div>
+                  </div>
+
+                  <div className="ppe-ms-card-timeline-event started">
+                    <span className="ppe-ms-card-timeline-dot" />
+                    <div>
+                      <small>Started</small>
+                      <strong>{time(item.started_at)}</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="ppe-ms-card-status">
+                  <SessionBadge status={item.status} />
+                  <div className="ppe-ms-card-session-id">
+                    <small>Session ID</small>
+                    <strong>{item.id}</strong>
+                  </div>
+                </div>
               </div>
 
               <div className="ppe-ms-session-data">

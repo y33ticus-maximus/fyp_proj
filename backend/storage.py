@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 import sqlite3
 from live_schema import migrate_live_schema
+from pg_compat import postgres_enabled, postgres_connection
 
 SGT = timezone(timedelta(hours=8))
 ALERT_STATES = {'violation', 'unclear'}
@@ -46,13 +47,20 @@ def issue_for_result(result: dict) -> tuple[str, str, str, str]:
 class PPEStore:
     def __init__(self, path: Path, cooldown_seconds: float = 120):
         self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.use_postgres = postgres_enabled()
+        if not self.use_postgres:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
         self.cooldown_seconds = max(0.0, cooldown_seconds)
         self.initialize()
-        migrate_live_schema(self.path)
+        if not self.use_postgres:
+            migrate_live_schema(self.path)
 
     @contextmanager
     def connect(self):
+        if self.use_postgres:
+            with postgres_connection() as conn:
+                yield conn
+            return
         conn = sqlite3.connect(self.path, timeout=30)
         conn.row_factory = sqlite3.Row
         conn.execute('PRAGMA foreign_keys = ON')
@@ -66,6 +74,15 @@ class PPEStore:
             conn.close()
 
     def initialize(self):
+        if self.use_postgres:
+            schema = (Path(__file__).resolve().parent / "postgres_schema.sql").read_text(encoding="utf-8")
+            with self.connect() as conn:
+                # The schema deliberately contains no procedural SQL, so statements
+                # can be run one-by-one through the psycopg extended query protocol.
+                for statement in schema.split(";"):
+                    if statement.strip():
+                        conn.execute(statement)
+            return
         with self.connect() as conn:
             conn.execute('PRAGMA journal_mode = WAL')
             conn.executescript('''
@@ -605,6 +622,10 @@ class PPEStore:
             clauses.append('location = ?')
             params.append(location)
         where = ('WHERE ' + ' AND '.join(clauses)) if clauses else ''
+        day_expr = ("to_char(analyzed_at::timestamptz AT TIME ZONE 'Asia/Singapore', 'YYYY-MM-DD')"
+                    if self.use_postgres else "date(analyzed_at, '+8 hours')")
+        month_expr = ("to_char(analyzed_at::timestamptz AT TIME ZONE 'Asia/Singapore', 'YYYY-MM')"
+                      if self.use_postgres else "strftime('%Y-%m', analyzed_at, '+8 hours')")
         review_sql = "overall_status IN ('unclear', 'boots_unverified', 'error')"
         unclear_sql = "overall_status IN ('unclear', 'boots_unverified')"
 
@@ -617,7 +638,7 @@ class PPEStore:
                        SUM(CASE WHEN overall_status='violation' THEN 1 ELSE 0 END) AS violations,
                        SUM(CASE WHEN {review_sql} THEN 1 ELSE 0 END) AS needs_review,
                        AVG(CASE WHEN processing_seconds >= 0 THEN processing_seconds END) AS avg_seconds,
-                       MIN(date(analyzed_at, '+8 hours')) AS first_day,
+                       MIN({day_expr}) AS first_day,
                        SUM(CASE WHEN helmet_violation='yes' THEN 1 ELSE 0 END) AS helmets,
                        SUM(CASE WHEN vest_violation='yes' THEN 1 ELSE 0 END) AS vests,
                        SUM(CASE WHEN boots_violation='yes' THEN 1 ELSE 0 END) AS boots,
@@ -629,7 +650,7 @@ class PPEStore:
                 FROM analyses {where}
             ''', params).fetchone()
 
-            bucket = "strftime('%Y-%m', analyzed_at, '+8 hours')" if period == 'all' else "date(analyzed_at, '+8 hours')"
+            bucket = month_expr if period == 'all' else day_expr
             daily = conn.execute(f'''
                 SELECT {bucket} AS bucket,
                        SUM(CASE WHEN overall_status='compliant' THEN 1 ELSE 0 END) AS compliant,
@@ -709,6 +730,8 @@ class PPEStore:
         }
 
     def state(self) -> dict:
+        day_expr = ("to_char(analyzed_at::timestamptz AT TIME ZONE 'Asia/Singapore', 'YYYY-MM-DD')"
+                    if self.use_postgres else "date(analyzed_at, '+8 hours')")
         with self.connect() as conn:
             incidents = conn.execute('''
                 SELECT * FROM incidents ORDER BY last_seen_at DESC, id DESC
@@ -721,13 +744,13 @@ class PPEStore:
                        COALESCE(SUM(worker_count), 0) AS workers
                 FROM analyses GROUP BY overall_status
             ''').fetchall()
-            daily = conn.execute('''
-                SELECT date(analyzed_at, '+8 hours') AS day,
+            daily = conn.execute(f'''
+                SELECT {day_expr} AS day,
                        SUM(CASE WHEN overall_status='compliant' THEN 1 ELSE 0 END) AS good,
                        SUM(CASE WHEN overall_status='violation' THEN 1 ELSE 0 END) AS bad
                 FROM analyses
                 WHERE overall_status IN ('compliant','violation')
-                GROUP BY date(analyzed_at, '+8 hours')
+                GROUP BY {day_expr}
             ''').fetchall()
         counts = {row['overall_status']: row['count'] for row in groups}
         total_observations = sum(row['workers'] for row in groups if row['overall_status'] != 'error')

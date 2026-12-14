@@ -120,7 +120,7 @@ function filterAndSortIncidents(incidents, { search, severity, ppe, sort }) {
   });
 }
 
-function App() {
+function Dashboard() {
   const [data, setData] = useState({ items: [], notifications: [], statistics: blankStats, trend: [] });
   // PPE_SIDEBAR_HISTORY_V2
   const [filter, setFilter] = useState("All");
@@ -1899,4 +1899,82 @@ function MonitoringAnalytics() {
 function AnalyticsMetric({ title, value, note }) {
   return <article className="ppe-analytics-metric"><p>{title}</p><strong>{value}</strong><small>{note}</small></article>;
 }
+e
+
+// Only this small wrapper is new. The original Dashboard remains unchanged.
+function App() {
+  const [status, setStatus] = useState('checking');
+  const [user, setUser] = useState('demo');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/auth/me', { credentials: 'same-origin' })
+      .then(async response => {
+        if (!response.ok) throw new Error('Backend authentication is unavailable.');
+        const data = await response.json();
+        if (alive) setStatus(data.authenticated ? 'ready' : 'login');
+      })
+      .catch(() => { if (alive) setStatus('offline'); });
+    return () => { alive = false; };
+  }, []);
+
+  async function signIn(event) {
+    event.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      const response = await fetch('/api/auth/login', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: user, password }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.detail || `Sign-in failed (${response.status})`);
+      }
+      setPassword('');
+      setStatus('ready');
+    } catch (reason) {
+      setError(reason.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (status === 'ready' || status === 'preview') return <Dashboard />;
+  const field = { width: '100%', boxSizing: 'border-box', padding: '12px',
+    borderRadius: '9px', border: '1px solid #cbd5e1', marginTop: '6px' };
+  return <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center',
+    background: '#edf4f7', padding: '22px', color: '#183047', fontFamily: 'system-ui, sans-serif' }}>
+    <section style={{ width: '100%', maxWidth: 400, background: '#fff',
+      padding: '28px', borderRadius: 16, boxShadow: '0 15px 45px #16304718' }}>
+      <h2 style={{ marginTop: 0 }}>PPE Safety Dashboard</h2>
+      {status === 'checking' ? <p>Connecting to the demo backend…</p>
+        : status === 'offline' ? <>
+          <p>Cannot reach the backend yet. Check the Render API rewrite and Web Service.</p>
+          <button style={{...field, cursor:'pointer'}} type="button" onClick={() => setStatus('preview')}>
+            Open camera-only preview
+          </button>
+        </> : <form onSubmit={signIn}>
+          <p>Sign in to access demonstration incident records and AI analysis.</p>
+          <label style={{display:'block',marginBottom:14}}>Username
+            <input style={field} value={user} onChange={e => setUser(e.target.value)} required />
+          </label>
+          <label style={{display:'block',marginBottom:16}}>Password
+            <input style={field} value={password} type="password"
+              onChange={e => setPassword(e.target.value)} required autoComplete="current-password" />
+          </label>
+          {error && <p role="alert" style={{color:'#a52323'}}>{error}</p>}
+          <button disabled={busy} type="submit" style={{...field, color:'#fff',
+            background:'#167d5a', cursor:'pointer', border:0, fontWeight:700}}>
+            {busy ? 'Signing in…' : 'Sign in'}
+          </button>
+        </form>}
+    </section>
+  </div>;
+}
+
 export default App;

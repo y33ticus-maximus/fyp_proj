@@ -13,6 +13,7 @@ import re
 from xml.sax.saxutils import escape
 
 from PIL import Image as PILImage
+from evidence_store import cached_evidence_path, available_evidence
 
 SGT = timezone(timedelta(hours=8))
 EVIDENCE_PATTERN = re.compile(r'^/api/evidence/([a-f0-9]{32}\.jpg)$')
@@ -20,17 +21,13 @@ PPE_FIELDS = ('helmet_violation', 'vest_violation', 'boots_violation')
 
 
 def saved_evidence_path(url: str | None, evidence_dir: Path) -> Path | None:
-    """Reject external URLs, untrusted paths, and old transient browser blobs."""
-    matched = EVIDENCE_PATTERN.fullmatch(url or '')
-    if not matched:
-        return None
-    path = Path(evidence_dir) / matched.group(1)
-    return path if path.is_file() else None
+    """Only generated UUID URLs can be resolved; cache private S3 objects locally."""
+    return cached_evidence_path(url, evidence_dir)
 
 
 def available_evidence_ids(frames: list[dict], evidence_dir: Path) -> list[int]:
     return [int(frame['id']) for frame in frames
-            if saved_evidence_path(frame.get('evidence_url'), evidence_dir)]
+            if available_evidence(frame.get('evidence_url'), evidence_dir)]
 
 
 def recommend_summary_frames(frames: list[dict], evidence_dir: Path,
@@ -40,7 +37,7 @@ def recommend_summary_frames(frames: list[dict], evidence_dir: Path,
     This is deterministic selection by saved status and timestamp, not image
     similarity detection or a claim about severity/ground-truth accuracy.
     """
-    candidates = [f for f in frames if saved_evidence_path(f.get('evidence_url'), evidence_dir)]
+    candidates = [f for f in frames if available_evidence(f.get('evidence_url'), evidence_dir)]
     if not candidates or limit <= 0:
         return []
 

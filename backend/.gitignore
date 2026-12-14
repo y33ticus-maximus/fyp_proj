@@ -8,3 +8,8 @@ data/evidence/*
 !data/evidence/.gitkeep
 data/*.sqlite3*
 data/*.db*
+
+.env.*
+!.env.example
+!.env.telegram.example
+data/backups/*

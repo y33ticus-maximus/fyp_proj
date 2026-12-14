@@ -1,7 +1,7 @@
 """Opt-in Telegram alerts for newly created PPE violation incidents.
 
 No extra dependencies: uses httpx, already required by the FastAPI backend.
-Uses an SQLite trigger and durable delivery queue so both manual analysis and
+Uses SQLite/Postgres triggers and a delivery queue so both manual analysis and
 live-camera incident creation can be observed if they insert into `incidents`.
 
 Security:
@@ -23,6 +23,8 @@ import time
 
 import httpx
 from fastapi import Request
+from pg_compat import postgres_enabled, postgres_connection
+from evidence_store import active_store
 
 LOG = logging.getLogger("uvicorn.error")
 SGT = timezone(timedelta(hours=8))
@@ -59,6 +61,7 @@ class TelegramIncidentNotifier:
     def __init__(self, db_path: Path, evidence_dir: Path):
         self.db_path = Path(db_path)
         self.evidence_dir = Path(evidence_dir)
+        self.use_postgres = postgres_enabled()
         self.enabled = enabled_env("TELEGRAM_ENABLED")
         self.token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
         self.chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
@@ -69,6 +72,10 @@ class TelegramIncidentNotifier:
 
     @contextmanager
     def _connect(self):
+        if self.use_postgres:
+            with postgres_connection() as conn:
+                yield conn
+            return
         conn = sqlite3.connect(self.db_path, timeout=15)
         conn.row_factory = sqlite3.Row
         try:
@@ -78,7 +85,10 @@ class TelegramIncidentNotifier:
             conn.close()
 
     def _configure(self) -> None:
-        """Install a new-incident SQLite trigger, never queue past incidents."""
+        """Install queue triggers without enqueuing historic incidents."""
+        if self.use_postgres:
+            self._configure_postgres()
+            return
         with self._connect() as conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS telegram_alert_outbox (
@@ -157,6 +167,56 @@ class TelegramIncidentNotifier:
                     SET status='uncertain', claimed_at=NULL,
                         last_error='Backend stopped during an active send; '
                                    || 'check Telegram before manually retrying.'
+                    WHERE status='sending'
+                """)
+
+    def _configure_postgres(self) -> None:
+        """PostgreSQL equivalent of the original SQLite Telegram queue triggers."""
+        with self._connect() as conn:
+            # Outbox already exists when postgres_schema.sql is applied.
+            conn.execute("ALTER TABLE telegram_alert_outbox ADD COLUMN IF NOT EXISTS telegram_message_id BIGINT")
+            conn.execute("ALTER TABLE telegram_alert_outbox ADD COLUMN IF NOT EXISTS delivery_method TEXT")
+            conn.execute("ALTER TABLE telegram_alert_outbox ADD COLUMN IF NOT EXISTS last_attempt_at TEXT")
+            conn.execute(f"DROP TRIGGER IF EXISTS {TRIGGER_NAME} ON incidents")
+            conn.execute(f"DROP TRIGGER IF EXISTS {UPDATE_TRIGGER_NAME} ON incidents")
+            if self.active:
+                conn.execute("""
+                    CREATE OR REPLACE FUNCTION ppe_queue_telegram_new_incident()
+                    RETURNS TRIGGER AS $ppe$
+                    BEGIN
+                        IF NEW.legacy_key IS NULL AND
+                           (NEW.helmet_violation='yes' OR NEW.vest_violation='yes'
+                            OR NEW.boots_violation='yes') THEN
+                            IF TG_OP='INSERT' THEN
+                                INSERT INTO telegram_alert_outbox (incident_id)
+                                VALUES (NEW.id) ON CONFLICT DO NOTHING;
+                            ELSIF NOT (
+                                COALESCE(OLD.helmet_violation,'')='yes' OR
+                                COALESCE(OLD.vest_violation,'')='yes' OR
+                                COALESCE(OLD.boots_violation,'')='yes') THEN
+                                INSERT INTO telegram_alert_outbox (incident_id)
+                                VALUES (NEW.id) ON CONFLICT DO NOTHING;
+                            END IF;
+                        END IF;
+                        RETURN NEW;
+                    END;
+                    $ppe$ LANGUAGE plpgsql
+                """)
+                conn.execute(f"""
+                    CREATE TRIGGER {TRIGGER_NAME}
+                    AFTER INSERT ON incidents
+                    FOR EACH ROW EXECUTE FUNCTION ppe_queue_telegram_new_incident()
+                """)
+                conn.execute(f"""
+                    CREATE TRIGGER {UPDATE_TRIGGER_NAME}
+                    AFTER UPDATE OF helmet_violation, vest_violation, boots_violation
+                    ON incidents FOR EACH ROW
+                    EXECUTE FUNCTION ppe_queue_telegram_new_incident()
+                """)
+                conn.execute("""
+                    UPDATE telegram_alert_outbox
+                    SET status='uncertain', claimed_at=NULL,
+                        last_error='Backend stopped during an active send; check Telegram before manually retrying.'
                     WHERE status='sending'
                 """)
 
@@ -263,6 +323,8 @@ class TelegramIncidentNotifier:
         evidence_url = str(row.get("evidence_url") or "")
         match = EVIDENCE_NAME.fullmatch(evidence_url)
         image_path = self.evidence_dir / match.group(1) if match else None
+        if self.include_evidence and match and active_store() is not None:
+            image_path = active_store().ensure_local(match.group(1))
 
         endpoint = "sendMessage"
         try:
@@ -454,9 +516,10 @@ def install_telegram_status_routes(app, notifier: TelegramIncidentNotifier) -> N
         request: Request, limit: int = Query(50, ge=1, le=200)
     ):
         # Local-only until the dashboard has authenticated admin access.
-        if not request.client or request.client.host not in {
-            "127.0.0.1", "::1", "localhost"
-        }:
+        if (not os.getenv("PPE_DEMO_PASSWORD") and
+            (not request.client or request.client.host not in {
+                "127.0.0.1", "::1", "localhost"
+            })):
             raise HTTPException(403, "Telegram delivery diagnostics are local-only.")
         return notifier.delivery_status(limit)
 

@@ -21,6 +21,8 @@ import httpx
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from storage import PPEStore
+from evidence_store import EvidenceStore
+from demo_auth import install_demo_auth
 from reporting import available_evidence_ids, recommend_summary_frames, render_summary_pdf
 
 # Load the local .env file without requiring python-dotenv.
@@ -42,6 +44,15 @@ MAX_UPLOAD_SIZE = 8 * 1024 * 1024
 MAX_IMAGE_SIDE = 1600
 EVIDENCE_DIR = BASE_DIR / 'data' / 'evidence'
 EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
+EVIDENCE_STORE = EvidenceStore(EVIDENCE_DIR)
+
+
+def evidence_backend():
+    """Honor tests that swap EVIDENCE_DIR; production always reuses one store."""
+    if EVIDENCE_STORE.folder == EVIDENCE_DIR:
+        return EVIDENCE_STORE
+    return EvidenceStore(EVIDENCE_DIR)
+
 DB_PATH = Path(os.getenv('PPE_DB_PATH', str(BASE_DIR / 'data' / 'ppe_monitoring.sqlite3')))
 INCIDENT_WINDOW_SECONDS = float(os.getenv('PPE_DUPLICATE_WINDOW_SECONDS', '120'))
 STORE = PPEStore(DB_PATH, cooldown_seconds=INCIDENT_WINDOW_SECONDS)
@@ -230,6 +241,7 @@ async def telegram_lifespan(app: FastAPI):
         TELEGRAM_NOTIFIER.stop()
 
 app = FastAPI(title='PPE Safety Manager', version='0.2.0', lifespan=telegram_lifespan)
+install_demo_auth(app)
 
 # Optional Telegram alerts for newly created PPE violation incidents.
 # Delivery runs in a background thread and does not delay Qwen inference.
@@ -242,7 +254,7 @@ TELEGRAM_NOTIFIER = TelegramIncidentNotifier(DB_PATH, EVIDENCE_DIR)
 
 @app.get('/api/health')
 def health():
-    return {'status': 'ready', 'ollama_configured': bool(OLLAMA_BASE_URL), 'models': ALLOWED_MODELS, 'database': 'ready'}
+    return {'status': 'ready', 'ollama_configured': bool(OLLAMA_BASE_URL), 'models': ALLOWED_MODELS, 'database': 'ready', 'database_engine': 'postgres' if STORE.use_postgres else 'sqlite', 'evidence_storage': 'neon' if EVIDENCE_STORE.enabled else 'local'}
 
 
 @app.get('/api/models')
@@ -341,8 +353,7 @@ def analyze(file: UploadFile = File(...), model: str = Form(ALLOWED_MODELS[0] if
     # Evidence images have no base64 representation in browser localStorage.
     if overall in ('violation', 'unclear') or video_name:
         filename = f'{uuid4().hex}.jpg'
-        (EVIDENCE_DIR / filename).write_bytes(image_bytes)
-        evidence_url = f'/api/evidence/{filename}'
+        evidence_url = evidence_backend().save(filename, image_bytes)
 
     result = {
         'model': model,
@@ -369,8 +380,8 @@ def analyze(file: UploadFile = File(...), model: str = Form(ALLOWED_MODELS[0] if
 def evidence(filename: str):
     if not re.fullmatch(r'[a-f0-9]{32}\.jpg', filename):
         raise HTTPException(404, detail='Evidence image not found.')
-    path = EVIDENCE_DIR / filename
-    if not path.is_file():
+    path = evidence_backend().ensure_local(filename)
+    if path is None:
         raise HTTPException(404, detail='Evidence image not found.')
     return FileResponse(path, media_type='image/jpeg', headers={'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff'})
 
@@ -552,7 +563,7 @@ install_live_frame_routes(
     app, STORE, ALLOWED_MODELS, OLLAMA_BASE_URL,
     REQUEST_TIMEOUT, PROMPT, normalise_image,
     extract_response, validated_overall_status,
-    EVIDENCE_DIR,
+    EVIDENCE_DIR, evidence_store=EVIDENCE_STORE,
 )
 
 # Read-only Live Monitoring Session PDF export.

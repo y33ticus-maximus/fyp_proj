@@ -1,4 +1,4 @@
-﻿"""Qwen live frames and episode-based PPE incident grouping."""
+"""Qwen live frames and episode-based PPE incident grouping."""
 
 import base64
 from datetime import datetime, timezone
@@ -412,7 +412,7 @@ class LiveFrameStore:
 def install_live_frame_routes(
     app, store, allowed_models, ollama_url, timeout,
     prompt, normalise_image, extract_response,
-    validated_overall_status, evidence_dir,
+    validated_overall_status, evidence_dir, evidence_store=None,
 ):
     live_store = LiveFrameStore(store)
     router = APIRouter(prefix="/api/live")
@@ -568,7 +568,10 @@ def install_live_frame_routes(
 
             filename = f"{uuid4().hex}.jpg"
             evidence_path = evidence_dir / filename
-            evidence_path.write_bytes(image_bytes)
+            if evidence_store:
+                evidence_store.save(filename, image_bytes)
+            else:
+                evidence_path.write_bytes(image_bytes)
 
             result = {
                 "model": session["model"],
@@ -596,7 +599,10 @@ def install_live_frame_routes(
                     captured, capture_mode,
                 )
             except BaseException:
-                evidence_path.unlink(missing_ok=True)
+                if evidence_store:
+                    evidence_store.delete(filename)
+                else:
+                    evidence_path.unlink(missing_ok=True)
                 raise
 
             return {**result, **record}

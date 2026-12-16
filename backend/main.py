@@ -58,7 +58,7 @@ INCIDENT_WINDOW_SECONDS = float(os.getenv('PPE_DUPLICATE_WINDOW_SECONDS', '120')
 STORE = PPEStore(DB_PATH, cooldown_seconds=INCIDENT_WINDOW_SECONDS)
 OLLAMA_LOCATION = 'local' if urlparse(OLLAMA_BASE_URL).hostname in ('127.0.0.1', 'localhost', '::1') else 'remote'
 
-PROMPT = """Assess this construction-site image for PPE compliance.
+PPE_PROMPT = """Assess this construction-site image for PPE compliance.
 Inspect every VISIBLE WORKER for three PPE types: safety helmets, high-visibility vests,
 and apparent protective work boots. Check each visible worker separately.
 Use the following image-level violation labels (yes / no / unclear):
@@ -88,6 +88,76 @@ Return ONLY valid JSON with this exact structure (example is not a prediction):
 }
 For violation fields only use yes/no/unclear. No surrounding commentary or markdown.
 """
+
+PROMPT = """Assess this image for demonstration PPE compliance.
+
+Identify every visible person, regardless of whether they are
+in a construction site, classroom, laboratory or indoor environment.
+Assess each person separately.
+
+Only assess TWO PPE requirements:
+1. Safety helmet
+2. Enclosed footwear
+
+HELMET:
+- worn: A safety helmet or hard hat is clearly worn.
+- missing: No safety helmet is worn, including ordinary caps
+  and hats.
+- unclear: The head is obstructed or cannot be assessed.
+
+FOOTWEAR:
+- worn: Enclosed shoes, sneakers, trainers or boots.
+- missing: Slippers, flip-flops, sandals, open-toed footwear
+  or bare feet.
+- unclear: Feet are obstructed, outside the image or cannot
+  be confidently assessed.
+
+Normal enclosed shoes are acceptable for this demonstration.
+Do not require certified safety boots.
+
+SAFETY VEST:
+- Do not assess safety vests.
+- Always set each person's vest field to "worn" as a
+  compatibility placeholder.
+- Set vest_violation to "no" when people are present.
+
+IMAGE-LEVEL VIOLATION RULES:
+- yes: At least one person is clearly missing the required item.
+- no: Every visible person is confirmed to be wearing the item.
+- unclear: No definite violation is detected, but at least
+  one person's PPE cannot be assessed.
+
+Use the existing "boots" field to represent footwear compliance.
+
+If no people are visible, set worker_count to 0, workers to [],
+and all three violation fields to "unclear".
+
+Ensure worker_count matches the number of people in workers.
+Do not invent people or PPE. Do not guess.
+
+Return ONLY valid JSON using this exact structure:
+
+{
+  "worker_count": 1,
+  "workers": [
+    {
+      "position": "center",
+      "helmet": "worn",
+      "vest": "worn",
+      "boots": "missing"
+    }
+  ],
+  "helmet_violation": "no",
+  "vest_violation": "no",
+  "boots_violation": "yes"
+}
+
+The JSON above is an example, not a prediction.
+Use only worn/missing/unclear for individual PPE fields.
+Use only yes/no/unclear for violation fields.
+Do not include markdown or additional commentary.
+"""
+
 
 TriState = Literal['yes', 'no', 'unclear']
 WorkerPPE = Literal['worn', 'missing', 'unclear']

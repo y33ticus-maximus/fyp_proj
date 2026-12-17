@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, BarChart, Bar } from "recharts";
 import "./App.css";
+import "./SimulationPolish.css";
 import AnalysisUpload from "./AnalysisUpload";
 import PPEConfiguration, { PolicySummary, footwearLabel, profileNames } from "./PPEConfiguration";
 import SystemHealth from "./SystemHealth";
@@ -160,13 +161,53 @@ function Dashboard() {
   const [reviewNotes, setReviewNotes] = useState('');
   const [correctiveAction, setCorrectiveAction] = useState('');
   const frameHistoryRef = useRef(null);
+  const [dataSource, setDataSource] = useState('real');
+  const [backendInfo, setBackendInfo] = useState(null);
+  const [cleanupOpen, setCleanupOpen] = useState(false);
+  const [cleanupText, setCleanupText] = useState('');
+  const [cleanupBusy, setCleanupBusy] = useState(false);
+  const [cleanupError, setCleanupError] = useState('');
+  useEffect(() => {
+    let active = true;
+    apiJson('/api/health').then(info => { if (active) setBackendInfo(info); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+  async function clearSimulationData(event) {
+    event.preventDefault();
+    if (cleanupBusy || cleanupText !== 'CLEAR SIMULATION DATA') return;
+    setCleanupBusy(true); setCleanupError('');
+    try {
+      const result = await apiJson('/api/simulation/clear', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({confirmation: cleanupText}),
+      });
+      setSelectedId(null); setSessionToOpen(null); setRowMediaPreview(null);
+      setReportOpen(false); setZoomEvidenceUrl(''); setNotificationsOpen(false);
+      setData({items: [], notifications: [], statistics: blankStats, trend: []});
+      setCleanupOpen(false); setCleanupText('');
+      const d = result.deleted;
+      setMessage(`Simulation cleanup: ${d.analyses} analyses, ${d.incidents} incidents, ${d.monitoring_sessions} sessions removed. ${result.evidence_removed} evidence files removed; ${result.evidence_failed} could not be removed; ${result.evidence_skipped} unsupported URLs skipped. Real records and settings retained.`);
+      try { await refreshData(); } catch (err) { setStorageError(err.message); }
+    } catch (err) { setCleanupError(err.message); }
+    finally { setCleanupBusy(false); }
+  }
+  const sourceRef = useRef('real');
+  function changeDataSource(value) {
+    if (value === sourceRef.current) return;
+    sourceRef.current = value;
+    setDataSource(value);
+    setSelectedId(null);
+    setSessionToOpen(null);
+    setData({ items: [], notifications: [], statistics: blankStats, trend: [] });
+  }
   const { items, notifications } = data;
   const stats = data.statistics || blankStats;
   const trend = data.trend || [];
 
   const refreshData = useCallback(async () => {
-    const fresh = await apiJson('/api/state');
-    setData(fresh);
+    const source = sourceRef.current;
+    const fresh = await apiJson(`/api/state?source=${source}`);
+    if (source === sourceRef.current) setData(fresh);
     setStorageError('');
     return fresh;
   }, []);
@@ -182,9 +223,10 @@ useEffect(() => {
     refreshing = true;
 
     try {
-      const fresh = await apiJson('/api/state');
+      const source = sourceRef.current;
+      const fresh = await apiJson(`/api/state?source=${source}`);
 
-      if (!cancelled) {
+      if (!cancelled && source === sourceRef.current) {
         setData(fresh);
       }
     } catch (error) {
@@ -220,21 +262,24 @@ useEffect(() => {
             body: JSON.stringify({ client_id: clientId, items: legacy.items, notifications: legacy.notifications || [] }),
           });
           if (result.imported && !cancelled) {
-            setMessage(`${result.imported} earlier real incident(s) imported into SQLite. Browser backup retained.`);
+            setMessage(`${result.imported} earlier real incident(s) imported into the database. Browser backup retained.`);
           }
         }
       } catch (err) {
         if (!cancelled) setStorageError(`Earlier browser incidents could not be imported: ${err.message}`);
       }
       try {
-        const fresh = await apiJson('/api/state');
-        if (!cancelled) setData(fresh);
+        const source = sourceRef.current;
+        const fresh = await apiJson(`/api/state?source=${source}`);
+        if (!cancelled && source === sourceRef.current) setData(fresh);
       } catch (err) {
         if (!cancelled) setStorageError(`Database unavailable: ${err.message}`);
       }
     })();
     return () => { cancelled = true; };
   }, []);
+
+  useEffect(() => { refreshData().catch(err => setStorageError(err.message)); }, [dataSource, refreshData]);
 
   useEffect(() => { localStorage.setItem('theme', theme); }, [theme]);
 
@@ -453,6 +498,7 @@ function workerPpeClass(value) {
       setStorageError(`Analysis was saved, but refreshing the dashboard failed: ${err.message}`);
     }
     setFilter('All');
+    if (result.simulated) { setMessage('Simulated analysis saved. Choose Simulation records in Data view to review the test results and evidence.'); return; }
     if (result.incident_action === 'grouped') {
       setMessage(`Repeated ${result.overall_status} grouped into incident #${result.incident_id}. Frame still saved; no duplicate notification.`);
     } else if (result.incident_action === 'created') {
@@ -511,7 +557,7 @@ function workerPpeClass(value) {
       }[manualFinding];
       try {
         await refreshData();
-        setReviewFeedback(`Human finding saved. ${nextStep} The original AI assessment has not changed.`);
+        setReviewFeedback(`Human finding saved. ${nextStep} The original assessment has not changed.`);
       } catch {
         setReviewFeedback('Human finding was saved, but dashboard totals could not refresh. Please reload the page.');
       }
@@ -587,7 +633,7 @@ function workerPpeClass(value) {
 
   async function markAllRead() {
     try {
-      await apiJson('/api/notifications/mark-all-read', { method: 'POST' });
+      await apiJson(`/api/notifications/mark-all-read?source=${sourceRef.current}`, { method: 'POST' });
       await refreshData();
     } catch (err) { setStorageError(`Could not mark notifications read: ${err.message}`); }
   }
@@ -667,7 +713,7 @@ function workerPpeClass(value) {
           <h1>PPE Dashboard</h1>
         </div>
         <div className="header-actions">
-          <span className="demo-badge">PROTOTYPE · OLLAMA</span>
+          <label className="ppe-data-source" style={{display:'flex',flexDirection:'column',gap:3,fontSize:12}}><span>Data view</span><select aria-label="Data view" value={dataSource} onChange={event => changeDataSource(event.target.value)}><option value="real">Real AI records</option><option value="simulation">Simulation records</option></select></label>
           <div className="notification-anchor">
             <button className="toolbar-button" onClick={() => setNotificationsOpen((open) => !open)} aria-label={`Notifications, ${unread} unread`} aria-expanded={notificationsOpen}>
               🔔 Notifications {unread > 0 && <span className="unread-count">{unread}</span>}
@@ -697,6 +743,15 @@ function workerPpeClass(value) {
           <button className="toolbar-button" onClick={() => setTheme((current) => current === "light" ? "dark" : "light")}>{theme === "light" ? "🌙 Dark mode" : "☀️ Light mode"}</button>
         </div>
       </header>
+      {dataSource === 'simulation' && <div className="feedback ppe-simulation-banner" role="status"><strong>SIMULATION DATA ONLY — not actual AI predictions or verified safety findings.</strong>{activePage === 'dashboard' && <button type="button" className="outline-button ppe-clear-simulation" onClick={() => {setCleanupText(''); setCleanupError(''); setCleanupOpen(true);}}>Clear simulation data</button>}</div>}
+      {cleanupOpen && <div className="modal-backdrop"><section className="detail-modal ppe-cleanup-modal" role="dialog" aria-modal="true" aria-labelledby="cleanup-title"><form onSubmit={clearSimulationData}>
+        <h2 id="cleanup-title">Clear simulation data?</h2>
+        <p>This permanently removes simulated analyses, incidents, sessions, reviews, notifications and their exclusively referenced evidence from the current database. Real AI records, PPE settings and locations are retained.</p>
+        <p>Stop all simulated live sessions and finish any video uploads in every tab before continuing. Download any reports you want to keep.</p>
+        <label>Type CLEAR SIMULATION DATA to confirm<input autoComplete="off" value={cleanupText} disabled={cleanupBusy} onChange={e => setCleanupText(e.target.value)} /></label>
+        {cleanupError && <p className="analysis-error" role="alert">{cleanupError}</p>}
+        <div className="ppe-modal-heading-actions"><button className="outline-button" type="button" disabled={cleanupBusy} onClick={() => setCleanupOpen(false)}>Cancel</button><button className="outline-button ppe-clear-simulation" type="submit" disabled={cleanupBusy || cleanupText !== 'CLEAR SIMULATION DATA'}>{cleanupBusy ? 'Clearing…' : 'Permanently clear simulation data'}</button></div>
+      </form></section></div>}
 
       <div className={activePage === 'analysis' ? '' : 'ppe-hidden-panel'}>
         <AnalysisUpload onResult={handleAnalysisResult} active={activePage === "analysis"} />
@@ -709,13 +764,13 @@ function workerPpeClass(value) {
         <LiveCamera
           active={activePage === "live"}
           onResult={refreshData}
-          onOpenIncidents={() => openIncidentQueue()}
-          onOpenSession={(id) => { setSessionToOpen(id); setActivePage("sessions"); }}
+          onOpenIncidents={(model) => { changeDataSource(String(model || '').startsWith('SIMULATION:') ? 'simulation' : 'real'); openIncidentQueue(); }}
+          onOpenSession={(id, model) => { changeDataSource(String(model || '').startsWith('SIMULATION:') ? 'simulation' : 'real'); setSessionToOpen(id); setActivePage("sessions"); }}
         />
       </div>
 
       {activePage === 'sessions' && (
-        <MonitoringSessions
+        <MonitoringSessions key={dataSource} dataSource={dataSource}
           initialSessionId={sessionToOpen}
           onOpenLive={() => setActivePage('live')}
           onOpenIncident={(id) => {
@@ -877,7 +932,7 @@ function workerPpeClass(value) {
         />
       )}
 
-      {activePage === 'analytics' && <MonitoringAnalytics />}
+      {activePage === 'analytics' && <MonitoringAnalytics key={dataSource} dataSource={dataSource} />}
       {activePage === 'ppe-config' && <PPEConfiguration />}
       {activePage === 'locations' && <MonitoringLocations />}
 
@@ -1032,8 +1087,9 @@ function workerPpeClass(value) {
         </section>
       )}
 
-      {selected && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setSelectedId(null); }}><section className="detail-modal" role="dialog" aria-modal="true" aria-labelledby="detail-heading"><div className="modal-heading"><div><p className="eyebrow">INCIDENT #{selected.id}</p><h2 id="detail-heading">{selected.issue}</h2></div><div className="ppe-modal-heading-actions"><button type="button" className="outline-button" disabled={detailsLoading || reviewLoading} onClick={() => setReportOpen(true)}>Generate report</button><button type="button" className="outline-button" onClick={() => setSelectedId(null)} aria-label="Close incident details">✕</button></div></div>
+      {selected && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setSelectedId(null); }}><section className="detail-modal" role="dialog" aria-modal="true" aria-labelledby="detail-heading"><div className="modal-heading"><div><p className="eyebrow">{selected.simulated ? "SIMULATED · " : ""}INCIDENT #{selected.id}</p><h2 id="detail-heading">{selected.issue}</h2></div><div className="ppe-modal-heading-actions"><button type="button" className="outline-button" disabled={detailsLoading || reviewLoading} onClick={() => setReportOpen(true)}>Generate report</button><button type="button" className="outline-button" onClick={() => setSelectedId(null)} aria-label="Close incident details">✕</button></div></div>
         
+        {selected.simulated && <div className="ppe-simulation-notice" role="note"><strong>Simulated incident</strong> · Predefined test findings, not actual AI predictions or verified safety violations.</div>}
         <PolicySummary config={selected.ppe_config} />
         {selected.videoName && videoDetailFrames.length > 0 ? (
           <div className="incident-frame-review">
@@ -1181,8 +1237,8 @@ function workerPpeClass(value) {
               <h3>Per-worker PPE assessment</h3>
               <p>
                 {selected.videoName
-                  ? `Saved AI assessment for ${videoTime(selectedDetailFrame?.video_seconds)} (selected frame).`
-                  : 'Saved AI assessment for this photograph.'}
+                  ? `Saved ${selected.simulated ? "simulated" : "AI"} assessment for ${videoTime(selectedDetailFrame?.video_seconds)} (selected frame).`
+                  : `Saved ${selected.simulated ? 'simulated' : 'AI'} assessment for this photograph.`}
               </p>
             </div>
             {selectedWorkerAnalysis && (
@@ -1277,7 +1333,7 @@ function workerPpeClass(value) {
                 </strong>
               </div>
               <div className="incident-summary-pair">
-                <span>AI model</span>
+                <span>{selected.simulated ? "Analysis source" : "AI model"}</span>
                 <strong className="incident-summary-break">
                   {selected.model || 'Not available'}
                 </strong>
@@ -1322,8 +1378,8 @@ function workerPpeClass(value) {
         <section className="ppe-human-review" aria-label="Human verification and review history">
           <div className="ppe-human-review-heading">
             <div>
-              <h3>Human verification</h3>
-              <p>Record what a manager verified. This does not change the AI model's original prediction.</p>
+              <h3>{selected.simulated ? "Test human verification" : "Human verification"}</h3>
+              <p>{selected.simulated ? "Test the review workflow. This does not establish a real safety finding or change the simulated result." : "Record what a manager verified. This does not change the AI model’s original prediction."}</p>
             </div>
             <span className={`ppe-human-finding ${reviewData.currentFinding || 'pending'}`}>
               {humanFindingLabel(reviewData.currentFinding)}
@@ -1510,7 +1566,7 @@ function workerPpeClass(value) {
           <p>Saved image evidence · Press Escape or Close to return to the incident list.</p>
         </div>
       )}
-      <footer>School project prototype · Image/video → FastAPI → configured Ollama · SQLite records · Live camera monitoring - No Telegram integration</footer>
+      <footer>School project prototype · FastAPI · {backendInfo ? (backendInfo.database_engine === 'postgres' ? 'PostgreSQL records' : backendInfo.database_engine === 'sqlite' ? 'SQLite records' : 'Database type unknown') : 'Database status unavailable'} · {backendInfo ? (backendInfo.evidence_storage === 'neon' ? 'Neon evidence storage' : backendInfo.evidence_storage === 'local' ? 'Local evidence storage' : 'Evidence storage unknown') : 'Evidence storage status unavailable'} · {backendInfo ? (backendInfo.ollama_configured ? 'Ollama configured' : 'Ollama not configured') : 'Ollama configuration unknown'} · Live monitoring · {dataSource === 'simulation' ? 'Simulation records' : 'Real AI records'}</footer>
       </main>
     </div>
   );
@@ -1724,7 +1780,7 @@ function IncidentFilters({ search, onSearch, severity, onSeverity, ppe, onPpe, s
   );
 }
 
-function MonitoringAnalytics() {
+function MonitoringAnalytics({ dataSource = "real" }) {
   const [period, setPeriod] = useState('7');
   const [policy, setPolicy] = useState('all');
   const [location, setLocation] = useState('All locations');
@@ -1743,7 +1799,7 @@ function MonitoringAnalytics() {
       if (refreshing || document.hidden) return;
       refreshing = true;
       try {
-        const query = new URLSearchParams({ period, location, policy });
+        const query = new URLSearchParams({ period, location, policy, source: dataSource });
         const result = await apiJson(`/api/analytics?${query}`);
         if (!cancelled) {
           setAnalytics(result);
@@ -1759,7 +1815,7 @@ function MonitoringAnalytics() {
     void loadAnalytics();
     const timer = setInterval(() => { void loadAnalytics(); }, 30000);
     return () => { cancelled = true; clearInterval(timer); };
-  }, [period, location, policy, refreshKey]);
+  }, [period, location, policy, refreshKey, dataSource]);
 
   const summary = analytics?.summary;
   const categories = analytics?.categories || [];
@@ -1776,7 +1832,7 @@ function MonitoringAnalytics() {
         <span className="ppe-analytics-badge">Saved analysis history</span>
       </section>
       <p className="ppe-monitoring-notice">
-        These are model-reported assessments, not verified safety findings or accuracy scores.
+        {dataSource === "simulation" ? "These are predefined simulation results, not AI predictions or accuracy scores." : "These are model-reported assessments, not verified safety findings or accuracy scores."}
         Each analysed image or video frame counts as one attempt, even when several frames belong to one incident.
         Earlier browser incidents without saved analyses are excluded. Mixed profiles use different compliance rules; filter by profile for a more meaningful comparison. Custom configurations may still differ.
       </p>
@@ -1905,7 +1961,7 @@ function MonitoringAnalytics() {
               </div>
             </section>
           </div>
-          <p className="muted ppe-analytics-disclaimer">PPE trends are based on saved AI assessments. Verify individual incidents using the original evidence before taking safety action.</p>
+          <p className="muted ppe-analytics-disclaimer">{dataSource === "simulation" ? "PPE trends are based on predefined simulations, not real safety findings." : "PPE trends are based on saved AI assessments. Verify individual incidents using the original evidence before taking safety action."}</p>
         </>
       )}
     </div>

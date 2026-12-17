@@ -320,21 +320,25 @@ def render_pdf(session, metrics, incidents, events,
 
     usable = A4[0] - 84
     story = []
+    simulated = str(session.get("model") or "").startswith("SIMULATION:")
+    outcome_label = "Simulated outcome" if simulated else "Model outcome"
 
     story.append(p("PPE SAFETY MONITORING", "PPEBrandSession"))
-    story.append(p("Monitoring Session Summary", "PPETitleSession"))
+    story.append(p("Simulated Monitoring Session Summary" if simulated else "Monitoring Session Summary", "PPETitleSession"))
     story.append(p(
         f"Session {safe(session['id'])} | "
         f"Generated {safe(sg_time(datetime.now(timezone.utc).isoformat()))}",
         "PPESmallSession"))
     story.append(Spacer(1, 12))
 
+    if simulated:
+        story.append(p("SIMULATED SESSION - predefined test results, not AI predictions or verified safety findings.", "PPESmallSession"))
     section("1. Session Overview")
     metadata = [
         ("Session ID", session["id"]),
         ("Camera", session["camera"]),
         ("Location", session["location"]),
-        ("AI model", session["model"]),
+        ("Analysis source" if simulated else "AI model", session["model"]),
         ("PPE requirements", policy_summary(session.get("ppe_config_json"))),
         ("Status", pretty(session["status"])),
         ("Sampling interval", str(session["sampling_interval_seconds"]) + " seconds"),
@@ -344,7 +348,7 @@ def render_pdf(session, metrics, incidents, events,
     ]
     story.append(table(metadata, [140, usable - 140]))
 
-    section("2. Monitoring Performance")
+    section("2. Simulated workflow results" if simulated else "2. Monitoring Performance")
     attempts = metrics["attempts"] or 0
     flagged = metrics["flagged"] or 0
     compliant = metrics["compliant"] or 0
@@ -354,10 +358,10 @@ def render_pdf(session, metrics, incidents, events,
     avg = metrics["avg_seconds"]
     outcome_rows = [
         ("Saved analysis attempts", str(attempts)),
-        ("Reported PPE violations", str(flagged)),
-        ("Model-reported compliant", str(compliant)),
+        ("Simulated PPE violations" if simulated else "Reported PPE violations", str(flagged)),
+        ("Simulated compliant" if simulated else "Model-reported compliant", str(compliant)),
         ("Unverified / unclear", str(unverified)),
-        ("No workers detected", str(no_workers)),
+        ("Simulated no-workers outcome" if simulated else "No workers detected", str(no_workers)),
         ("Failed analyses", str(failed)),
         ("Skipped captures (event log)", str(skipped)),
         ("Average successful processing",
@@ -376,6 +380,7 @@ def render_pdf(session, metrics, incidents, events,
     story.append(table(outcome_rows, [220, usable - 220]))
     story.append(Spacer(1, 7))
     story.append(p(
+        "Frame counts and processing times describe the simulated workflow, not model accuracy or inference speed." if simulated else
         "Frame counts represent model analysis attempts, not unique workers. "
         "Reported compliance is not a measure of model accuracy. "
         "Sampling interval is the requested capture cadence, not the "
@@ -434,7 +439,7 @@ def render_pdf(session, metrics, incidents, events,
         story.append(table(event_rows, [125, 120, usable - 245], header=True))
         story.append(p(
             "Up to 30 recent non-heartbeat events are shown. "
-            "The complete event history remains in SQLite.",
+            "The complete event history remains in the database.",
             "PPESmallSession"))
     else:
         story.append(p("No significant events were recorded."))
@@ -470,11 +475,11 @@ def render_pdf(session, metrics, incidents, events,
         ]
 
         assessment = (
-            f"Model outcome: {pretty(frame['overall_status'])}. "
+            f"{outcome_label}: {pretty(frame['overall_status'])}. "
             f"Reported missing PPE: {', '.join(concerns) if concerns else 'None definite'}. "
             f"Incident: #{frame['incident_id']}"
             if frame.get("incident_id")
-            else f"Model outcome: {pretty(frame['overall_status'])}. "
+            else f"{outcome_label}: {pretty(frame['overall_status'])}. "
                  f"Reported missing PPE: {', '.join(concerns) if concerns else 'None definite'}."
         )
 
@@ -486,7 +491,7 @@ def render_pdf(session, metrics, incidents, events,
                     Spacer(1, 8),
                     p(safe(assessment)),
                     Spacer(1, 6),
-                    p("Saved AI assessment, not verified evidence of compliance.",
+                    p("Saved simulated assessment, not actual image recognition or evidence of compliance." if simulated else "Saved AI assessment, not verified evidence of compliance.",
                       "PPESmallSession"),
                 ],
             ],
@@ -505,6 +510,7 @@ def render_pdf(session, metrics, incidents, events,
 
     section("6. Interpretation and Limitations")
     story.append(p(
+        "All PPE classifications in this report are predefined test results. Human review actions are workflow tests, not verified safety findings. Processing times are not AI inference benchmarks." if simulated else
         "All PPE classifications are AI-generated observations requiring "
         "human verification. Unclear observations and camera interruptions "
         "must not be interpreted as evidence of compliance. "
@@ -521,7 +527,7 @@ def render_pdf(session, metrics, incidents, events,
         canvas.setFillColor(muted)
         canvas.drawString(
             42, 23,
-            f"PPE Monitoring | Session {session['id'][:45]}"
+            f"{'SIMULATION | ' if simulated else ''}PPE Monitoring | Session {session['id'][:45]}"
         )
         canvas.drawRightString(
             A4[0] - 42, 23,

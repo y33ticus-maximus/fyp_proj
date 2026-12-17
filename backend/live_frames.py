@@ -13,6 +13,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from live_sessions import SessionError
 from storage import issue_for_result, utc_now
 from ppe_config import build_prompt, classify, decode, footwear_label
+from simulation import MODELS as SIMULATION_MODELS, is_simulation, response as simulation_response
 
 
 # One simultaneous live Qwen request per FastAPI process.
@@ -190,7 +191,7 @@ class LiveFrameStore:
                         consecutive_compliant_count, origin_type
                     ) VALUES (
                         :issue_key, :issue, :status, :severity,
-                        :location, :camera, 'Ollama', :model,
+                        :location, :camera, :source, :model,
                         :workers, :helmet, :vest, :boots,
                         :duration, :evidence,
                         :now, :now, 1,
@@ -205,6 +206,7 @@ class LiveFrameStore:
                     "location": session["location"],
                     "camera": session["camera"],
                     "model": session["model"],
+                    "source": "Simulation" if is_simulation(session["model"]) else "Ollama",
                     "workers": result.get("worker_count", 0),
                     "helmet": result.get("helmet_violation"),
                     "vest": result.get("vest_violation"),
@@ -445,10 +447,11 @@ def install_live_frame_routes(
         if config is None:
             raise HTTPException(409, "This session has no recorded PPE configuration. Stop it and start a new session.")
 
-        if session["model"] not in allowed_models:
+        simulated = session["model"] in SIMULATION_MODELS
+        if not simulated and session["model"] not in allowed_models:
             raise HTTPException(400, "Session model is not enabled.")
 
-        if not ollama_url:
+        if not simulated and not ollama_url:
             raise HTTPException(503, "Ollama is not configured.")
 
         if not LIVE_INFERENCE_LOCK.acquire(blocking=False):
@@ -507,35 +510,40 @@ def install_live_frame_routes(
                 raise HTTPException(status_code, message)
 
             try:
-                request_json = {
-                    "model": session["model"],
-                    "messages": [{
-                        "role": "user",
-                        "content": build_prompt(config),
-                        "images": [
-                            base64.b64encode(
-                                image_bytes
-                            ).decode("ascii")
-                        ],
-                    }],
-                    "stream": False,
-                    "format": "json",
-                    "options": {"temperature": 0},
-                }
+                if simulated:
+                    with store.connect() as conn:
+                        frame_index = conn.execute("SELECT COUNT(*) FROM analyses WHERE monitoring_session_id=?", (session_id,)).fetchone()[0]
+                    parsed = extract_response(simulation_response(session["model"], frame_index))
+                else:
+                    request_json = {
+                        "model": session["model"],
+                        "messages": [{
+                            "role": "user",
+                            "content": build_prompt(config),
+                            "images": [
+                                base64.b64encode(
+                                    image_bytes
+                                ).decode("ascii")
+                            ],
+                        }],
+                        "stream": False,
+                        "format": "json",
+                        "options": {"temperature": 0},
+                    }
 
-                with httpx.Client(
-                    timeout=timeout, trust_env=False
-                ) as client:
-                    response = client.post(
-                        f"{ollama_url}/api/chat",
-                        json=request_json,
+                    with httpx.Client(
+                        timeout=timeout, trust_env=False
+                    ) as client:
+                        response = client.post(
+                            f"{ollama_url}/api/chat",
+                            json=request_json,
+                        )
+                        response.raise_for_status()
+                        body = response.json()
+
+                    parsed = extract_response(
+                        body.get("message", {}).get("content", "")
                     )
-                    response.raise_for_status()
-                    body = response.json()
-
-                parsed = extract_response(
-                    body.get("message", {}).get("content", "")
-                )
 
             except httpx.TimeoutException:
                 record_failure(
@@ -580,6 +588,7 @@ def install_live_frame_routes(
 
             result = {
                 "model": session["model"],
+                "simulated": simulated,
                 "overall_status": overall,
                 **fields,
                 "ppe_config": config,

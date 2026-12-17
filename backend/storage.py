@@ -16,6 +16,7 @@ from location_config import location_key
 from live_schema import migrate_live_schema
 from pg_compat import postgres_enabled, postgres_connection
 from ppe_config import DEFAULT, decode, encode, footwear_label
+from simulation import is_simulation, sql_scope
 
 SGT = timezone(timedelta(hours=8))
 ALERT_STATES = {'violation', 'unclear'}
@@ -182,6 +183,44 @@ class PPEStore:
                     if 'ppe_config_json' not in columns:
                         conn.execute(f'ALTER TABLE {table} ADD COLUMN ppe_config_json TEXT')
 
+    def clear_simulation_records(self):
+        """Remove only explicitly marked test rows; never reset IDs or global settings."""
+        sim = sql_scope('simulation')
+        real = sql_scope('real')
+        incident_ids = f'SELECT id FROM incidents WHERE {sim}'
+        session_ids = f'SELECT id FROM monitoring_sessions WHERE {sim}'
+        with self.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if conn.execute(f"SELECT id FROM monitoring_sessions WHERE {sim} AND status='running' LIMIT 1").fetchone():
+                raise ValueError('Stop all simulated live sessions before clearing simulation data.')
+            # Refuse inconsistent mixed-source relationships instead of modifying real records.
+            for table, key, target in (('analyses', 'incident_id', incident_ids),
+                                       ('analyses', 'monitoring_session_id', session_ids),
+                                       ('incidents', 'monitoring_session_id', session_ids)):
+                if conn.execute(f'SELECT id FROM {table} WHERE {real} AND {key} IN ({target}) LIMIT 1').fetchone():
+                    raise ValueError('Mixed real/simulated records found. Cleanup cancelled to protect real data.')
+            if conn.execute(f'SELECT id FROM analyses WHERE {sim} AND incident_id IN (SELECT id FROM incidents WHERE {real}) LIMIT 1').fetchone():
+                raise ValueError('Mixed real/simulated incident found. Cleanup cancelled.')
+            if conn.execute(f'SELECT id FROM session_events WHERE incident_id IN ({incident_ids}) AND monitoring_session_id NOT IN ({session_ids}) LIMIT 1').fetchone():
+                raise ValueError('Mixed real/simulated session events found. Cleanup cancelled.')
+            # Capture exact evidence URLs before removing rows. Shared files are excluded.
+            urls = {row['evidence_url'] for table in ('analyses', 'incidents')
+                    for row in conn.execute(f'SELECT evidence_url FROM {table} WHERE {sim} AND evidence_url IS NOT NULL').fetchall()}
+            counts = {}
+            for table in ('notifications', 'incident_reviews'):
+                counts[table] = conn.execute(f'DELETE FROM {table} WHERE incident_id IN ({incident_ids})').rowcount
+            if self.use_postgres or conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='telegram_alert_outbox'").fetchone():
+                counts['telegram_alert_outbox'] = conn.execute(f'DELETE FROM telegram_alert_outbox WHERE incident_id IN ({incident_ids})').rowcount
+            counts['session_events'] = conn.execute(f'DELETE FROM session_events WHERE monitoring_session_id IN ({session_ids})').rowcount
+            for table in ('analyses', 'incidents', 'monitoring_sessions'):
+                counts[table] = conn.execute(f'DELETE FROM {table} WHERE {sim}').rowcount
+            counts['video_policies'] = conn.execute("DELETE FROM ppe_video_policies WHERE substr(video_session_id, 1, 11) = 'simulation:' AND video_session_id NOT IN (SELECT video_session_id FROM analyses WHERE video_session_id IS NOT NULL) AND video_session_id NOT IN (SELECT video_session_id FROM incidents WHERE video_session_id IS NOT NULL)").rowcount
+            exclusive = []
+            for url in sorted(urls):
+                if not any(conn.execute(f'SELECT id FROM {table} WHERE evidence_url=? LIMIT 1', (url,)).fetchone() for table in ('analyses', 'incidents')):
+                    exclusive.append(url)
+        return counts, exclusive
+
     def get_ppe_config(self, conn=None):
         if conn is None:
             with self.connect() as connection:
@@ -206,8 +245,8 @@ class PPEStore:
             counts = conn.execute("""SELECT location, COUNT(*) AS total,
                 SUM(CASE WHEN overall_status='compliant' THEN 1 ELSE 0 END) AS compliant,
                 SUM(CASE WHEN overall_status='violation' THEN 1 ELSE 0 END) AS violations
-                FROM analyses GROUP BY location""").fetchall()
-            incidents = conn.execute('SELECT location, COUNT(*) AS total FROM incidents GROUP BY location').fetchall()
+                FROM analyses WHERE substr(COALESCE(model, ''), 1, 11) <> 'SIMULATION:' GROUP BY location""").fetchall()
+            incidents = conn.execute("SELECT location, COUNT(*) AS total FROM incidents WHERE substr(COALESCE(model, ''), 1, 11) <> 'SIMULATION:' GROUP BY location").fetchall()
             default = self.get_ppe_config(conn)
         stats = {}
         for row in counts:
@@ -279,6 +318,12 @@ class PPEStore:
 
     def analysis_config(self, video_session_id='', location=None):
         return self.analysis_context(video_session_id, location)[1]
+
+    def video_frame_count(self, session_id):
+        if not session_id:
+            return 0
+        with self.connect() as conn:
+            return conn.execute('SELECT COUNT(*) FROM analyses WHERE video_session_id=?', (session_id,)).fetchone()[0]
 
     def save_analysis(self, result: dict, *, video_session_id: str = '',
                       video_name: str = '', video_seconds: float | None = None) -> dict:
@@ -376,7 +421,7 @@ class PPEStore:
                     ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)
                 ''', (issue_key, issue, status, severity,
                       result.get('location') or 'Manual upload',
-                      result.get('camera') or 'UPLOAD', 'Ollama', result.get('model'),
+                      result.get('camera') or 'UPLOAD', 'Simulation' if is_simulation(result.get('model')) else 'Ollama', result.get('model'),
                       result.get('worker_count'), result.get('helmet_violation'),
                       result.get('vest_violation'), result.get('boots_violation'),
                       result.get('processing_seconds'), result.get('evidence_url'),
@@ -456,7 +501,7 @@ class PPEStore:
                 if not isinstance(item, dict) or item.get('id') is None:
                     continue
                 # Old real records identify the model and contain a known PPE issue.
-                if not item.get('model') or not item.get('issue') or item.get('source') == 'Simulation':
+                if not item.get('model') or not item.get('issue') or item.get('source') == 'Simulation' or is_simulation(item.get('model')):
                     continue
                 legacy_key = f'{client_id}:{str(item["id"])[:80]}'
                 if conn.execute('SELECT 1 FROM incidents WHERE legacy_key=?', (legacy_key,)).fetchone():
@@ -665,9 +710,9 @@ class PPEStore:
                                (int(is_read), notification_id))
             return cur.rowcount > 0
 
-    def mark_all_read(self):
+    def mark_all_read(self, source='real'):
         with self.connect() as conn:
-            conn.execute('UPDATE notifications SET is_read = 1 WHERE is_read = 0')
+            conn.execute(f'UPDATE notifications SET is_read = 1 WHERE is_read = 0 AND incident_id IN (SELECT id FROM incidents WHERE {sql_scope(source)})')
 
     def incident_analyses(self, incident_id: int) -> list[dict]:
         with self.connect() as conn:
@@ -728,7 +773,7 @@ class PPEStore:
         return dict(row) if row else None
 
     def analytics(self, period: str = '7', location: str = '',
-                  *, reference_time: datetime | None = None, policy: str = 'all') -> dict:
+                  *, reference_time: datetime | None = None, policy: str = 'all', source: str = 'real') -> dict:
         """Aggregate saved model attempts, not incidents or verified safety findings.
 
         A video can create many analysis rows but only one incident. All grouping
@@ -737,7 +782,7 @@ class PPEStore:
         if period not in {'7', '30', 'all'}:
             raise ValueError('Invalid analytics period.')
         today = (reference_time or datetime.now(SGT)).astimezone(SGT).date()
-        clauses, params = [], []
+        clauses, params = [sql_scope(source)], []
         if period != 'all':
             start_day = today - timedelta(days=int(period) - 1)
             start_utc = datetime.combine(start_day, datetime.min.time(), SGT).astimezone(timezone.utc)
@@ -762,8 +807,8 @@ class PPEStore:
         unclear_sql = "overall_status IN ('unclear', 'boots_unverified')"
 
         with self.connect() as conn:
-            locations_available = [row['location'] for row in conn.execute('''
-                SELECT DISTINCT location FROM analyses ORDER BY location COLLATE NOCASE
+            locations_available = [row['location'] for row in conn.execute(f'''
+                SELECT DISTINCT location FROM analyses WHERE {sql_scope(source)} ORDER BY location COLLATE NOCASE
             ''').fetchall()]
             summary = conn.execute(f'''
                 SELECT COUNT(*) AS total,
@@ -833,7 +878,7 @@ class PPEStore:
 
         total = int(summary['total'] or 0)
         return {
-            'period': period, 'location': location or 'All locations',
+            'period': period, 'source': source, 'location': location or 'All locations',
             'locations': locations_available,
             'summary': {
                 'total': total,
@@ -861,27 +906,29 @@ class PPEStore:
             } for row in models],
         }
 
-    def state(self) -> dict:
+    def state(self, source='real') -> dict:
+        scope = sql_scope(source)
         day_expr = ("to_char(analyzed_at::timestamptz AT TIME ZONE 'Asia/Singapore', 'YYYY-MM-DD')"
                     if self.use_postgres else "date(analyzed_at, '+8 hours')")
         with self.connect() as conn:
-            incidents = conn.execute('''
-                SELECT * FROM incidents ORDER BY last_seen_at DESC, id DESC
+            incidents = conn.execute(f'''
+                SELECT * FROM incidents WHERE {scope} ORDER BY last_seen_at DESC, id DESC
             ''').fetchall()
-            notifications = conn.execute('''
-                SELECT * FROM notifications ORDER BY created_at DESC, id DESC
+            notifications = conn.execute(f'''
+                SELECT n.* FROM notifications n JOIN incidents i ON i.id=n.incident_id
+                WHERE {sql_scope(source, 'i.model')} ORDER BY n.created_at DESC, n.id DESC
             ''').fetchall()
-            groups = conn.execute('''
+            groups = conn.execute(f'''
                 SELECT overall_status, COUNT(*) AS count,
                        COALESCE(SUM(worker_count), 0) AS workers
-                FROM analyses GROUP BY overall_status
+                FROM analyses WHERE {scope} GROUP BY overall_status
             ''').fetchall()
             daily = conn.execute(f'''
                 SELECT {day_expr} AS day,
                        SUM(CASE WHEN overall_status='compliant' THEN 1 ELSE 0 END) AS good,
                        SUM(CASE WHEN overall_status='violation' THEN 1 ELSE 0 END) AS bad
                 FROM analyses
-                WHERE overall_status IN ('compliant','violation')
+                WHERE {scope} AND overall_status IN ('compliant','violation')
                 GROUP BY {day_expr}
             ''').fetchall()
         counts = {row['overall_status']: row['count'] for row in groups}
@@ -913,7 +960,7 @@ class PPEStore:
                 'ppe_config': decode(d.get('ppe_config_json')),
                 'id': d['id'], 'issue': d['issue'], 'status': d['status'],
                 'severity': d['severity'], 'location': d['location'], 'camera': d['camera'],
-                'source': d['source'], 'model': d['model'], 'workerCount': d['worker_count'],
+                'source': d['source'], 'simulated': is_simulation(d['model']), 'model': d['model'], 'workerCount': d['worker_count'],
                 'helmetViolation': d['helmet_violation'], 'vestViolation': d['vest_violation'],
                 'bootsViolation': d['boots_violation'], 'processingSeconds': d['processing_seconds'],
                 'evidenceUrl': d['evidence_url'], 'createdAt': d['created_at'], 'time': time_str,
@@ -936,7 +983,7 @@ class PPEStore:
             'activeIncidents': sum(1 for i in incidents if i['status'] in ('Open', 'Review')),
         }
         return {
-            'items': items,
+            'source': source, 'items': items,
             'notifications': [{
                 'id': f'notification-{n["id"]}', 'incidentId': n['incident_id'],
                 'read': bool(n['is_read']), 'createdAt': n['created_at'],

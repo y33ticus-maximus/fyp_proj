@@ -48,7 +48,7 @@ class TelegramQueueTests(unittest.TestCase):
                     helmet_violation TEXT, vest_violation TEXT,
                     boots_violation TEXT, issue TEXT, location TEXT,
                     camera TEXT, worker_count INTEGER, created_at TEXT,
-                    evidence_url TEXT, status TEXT DEFAULT 'Review'
+                    evidence_url TEXT, model TEXT, status TEXT DEFAULT 'Review'
                 )
             """)
         with patch.dict(os.environ, {

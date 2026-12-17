@@ -60,6 +60,7 @@ export default function LiveCamera({ onResult, onOpenIncidents, onOpenSession, a
   const [cameraName, setCameraName] = useState("CAM-01");
   const [location, setLocation] = useState("Test Site");
   const [models, setModels] = useState(["qwen3.8:27b"]);
+  const [simulationModels, setSimulationModels] = useState([]);
   const [model, setModel] = useState("qwen3.8:27b");
   const [intervalInput, setIntervalInput] = useState("30");
   const [session, setSession] = useState(null);
@@ -366,7 +367,7 @@ export default function LiveCamera({ onResult, onOpenIncidents, onOpenSession, a
     if (busyRef.current) {
       stopPendingRef.current = true;
       setStopping(true);
-      setNotice("Stopping after the current Qwen analysis finishes.");
+      setNotice("Stopping after the current analysis finishes.");
       return;
     }
     void stopNow();
@@ -437,8 +438,9 @@ export default function LiveCamera({ onResult, onOpenIncidents, onOpenSession, a
       .then((data) => {
         if (cancelled || !data.models?.length) return;
         setModels(data.models);
+        setSimulationModels(data.simulation_models || []);
         setModel((current) =>
-          data.models.includes(current) ? current : data.models[0]
+          [...data.models, ...(data.simulation_models || [])].includes(current) ? current : data.models[0]
         );
       })
       .catch(() => {});
@@ -577,7 +579,7 @@ export default function LiveCamera({ onResult, onOpenIncidents, onOpenSession, a
         <div>
           <h2>Live Camera Monitoring</h2>
           <p className="muted">
-            Automated webcam sampling and Qwen PPE assessments
+            Automated webcam sampling and PPE assessments
           </p>
         </div>
         <span className={`ppe-live-status ${session?.status || "idle"}`}>
@@ -634,7 +636,7 @@ export default function LiveCamera({ onResult, onOpenIncidents, onOpenSession, a
           </div>
 
           <div className="ppe-live-processing">
-            <span>Qwen processing</span>
+            <span>Frame processing</span>
             <strong>{busy ? "Analysing frame…" : "Ready / Idle"}</strong>
           </div>
         </div>
@@ -703,18 +705,20 @@ export default function LiveCamera({ onResult, onOpenIncidents, onOpenSession, a
           </div>
 
           <label>
-            AI model
+            Analysis model / simulation scenario
             <select
               value={monitoring ? session.model : model}
               disabled={monitoring}
               onChange={(e) => setModel(e.target.value)}
             >
-              {models.map((name) => (
+              <optgroup label="Real AI">{models.map((name) => (
                 <option key={name} value={name}>{name}</option>
-              ))}
+              ))}</optgroup>
+              {simulationModels.length > 0 && <optgroup label="Demo mode (not AI)">{simulationModels.map(name => <option key={name} value={name}>{name}</option>)}</optgroup>}
             </select>
           </label>
 
+          {String(monitoring ? session?.model : model).startsWith("SIMULATION:") && <p className="analysis-error" role="status">DEMO MODE: captures are real, results are predefined. Select Simulation records to review them. Use approved test media only.</p>}
           <div className="ppe-live-interval">
             <label>
               Sampling interval (seconds)
@@ -786,7 +790,7 @@ export default function LiveCamera({ onResult, onOpenIncidents, onOpenSession, a
             <button type="button" className="outline-button"
               disabled={!monitoring || !cameraReady || busy || working || stopping}
               onClick={() => void capture("manual")}>
-              {busy ? "Qwen is analysing…" : "Capture & Analyse Now"}
+              {busy ? "Analysing frame…" : "Capture & Analyse Now"}
             </button>
           </div>
         </div>
@@ -808,7 +812,7 @@ export default function LiveCamera({ onResult, onOpenIncidents, onOpenSession, a
 
       <div className="ppe-live-lower">
         <div className="panel">
-          <h3>Latest Qwen Assessment</h3>
+          <h3>{currentResult?.simulated || String(session?.model || "").startsWith("SIMULATION:") ? "Latest SIMULATED assessment" : "Latest AI Assessment"}</h3>
           {currentResult ? (
             <>
               <span className={`ppe-live-result ${currentResult.overall_status}`}>
@@ -874,12 +878,12 @@ export default function LiveCamera({ onResult, onOpenIncidents, onOpenSession, a
             <p className="muted">No active PPE violation episode.</p>
           )}
           <button type="button" className="outline-button"
-            onClick={onOpenIncidents}>
+            onClick={() => onOpenIncidents?.(session?.model)}>
             Open Incident Management
           </button>
           <button type="button" className="outline-button"
             disabled={!session?.id}
-            onClick={() => onOpenSession?.(session.id)}>
+            onClick={() => onOpenSession?.(session.id, session.model)}>
             View Session Details
           </button>
         </div>

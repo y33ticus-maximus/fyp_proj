@@ -25,6 +25,7 @@ from ppe_config import PPEConfig, build_prompt, classify
 from evidence_store import EvidenceStore
 from location_config import LocationCreate
 from system_health import system_health
+from simulation import MODELS as SIMULATION_MODELS, is_simulation, response as simulation_response
 from demo_auth import install_demo_auth
 from reporting import available_evidence_ids, recommend_summary_frames, render_summary_pdf
 
@@ -41,7 +42,7 @@ if ENV_FILE.is_file():
         os.environ.setdefault(key.strip(), re.sub(r"\s+#.*$", "", value.strip()).strip('"').strip("'"))
 
 OLLAMA_BASE_URL = os.getenv('OLLAMA_BASE_URL', '').rstrip('/')
-ALLOWED_MODELS = [name.strip() for name in os.getenv('OLLAMA_MODELS', 'qwen3.8:27b').split(',') if name.strip()]
+ALLOWED_MODELS = [name.strip() for name in os.getenv('OLLAMA_MODELS', 'qwen3.8:27b').split(',') if name.strip() and not is_simulation(name.strip())]
 REQUEST_TIMEOUT = float(os.getenv('OLLAMA_TIMEOUT_SECONDS', '240'))
 MAX_UPLOAD_SIZE = 8 * 1024 * 1024
 MAX_IMAGE_SIDE = 1600
@@ -360,16 +361,16 @@ def edit_location(location_id: str, config: PPEConfig):
 def available_models():
     """Check which allowed model names are currently present on Ollama."""
     if not OLLAMA_BASE_URL:
-        return {'connected': False, 'models': ALLOWED_MODELS, 'available': [], 'error': 'OLLAMA_BASE_URL is not set in backend/.env.'}
+        return {'connected': False, 'models': ALLOWED_MODELS, 'simulation_models': SIMULATION_MODELS, 'available': [], 'error': 'OLLAMA_BASE_URL is not set in backend/.env.'}
     try:
         with httpx.Client(timeout=8, trust_env=False) as client:
             response = client.get(f'{OLLAMA_BASE_URL}/api/tags')
             response.raise_for_status()
             remote = response.json()
         known = {item.get('name', '') for item in remote.get('models', []) if isinstance(item, dict)}
-        return {'connected': True, 'models': ALLOWED_MODELS, 'available': [m for m in ALLOWED_MODELS if m in known], 'deployment': OLLAMA_LOCATION}
+        return {'connected': True, 'models': ALLOWED_MODELS, 'simulation_models': SIMULATION_MODELS, 'available': [m for m in ALLOWED_MODELS if m in known], 'deployment': OLLAMA_LOCATION}
     except (httpx.HTTPError, ValueError, KeyError):
-        return {'connected': False, 'models': ALLOWED_MODELS, 'available': [], 'error': 'Cannot reach the configured Ollama server. Check its address and your network access.'}
+        return {'connected': False, 'models': ALLOWED_MODELS, 'simulation_models': SIMULATION_MODELS, 'available': [], 'error': 'Cannot reach the configured Ollama server. Check its address and your network access.'}
 
 
 @app.get('/api/ppe-config')
@@ -387,9 +388,12 @@ def analyze(file: UploadFile = File(...), model: str = Form(ALLOWED_MODELS[0] if
             location: str = Form('Manual upload'), camera: str = Form('UPLOAD'),
             review_unclear_boots: bool = Form(False), video_session_id: str = Form(''),
             video_name: str = Form(''), video_timestamp_seconds: float | None = Form(None)):
-    if not OLLAMA_BASE_URL:
+    simulated = model in SIMULATION_MODELS
+    if is_simulation(model) and not simulated:
+        raise HTTPException(400, detail='Unknown simulation scenario.')
+    if not simulated and not OLLAMA_BASE_URL:
         raise HTTPException(503, detail='Ollama is not configured. Set OLLAMA_BASE_URL in backend/.env.')
-    if model not in ALLOWED_MODELS:
+    if not simulated and model not in ALLOWED_MODELS:
         raise HTTPException(400, detail='That model is not enabled in backend/.env.')
     if file.content_type not in ('image/jpeg', 'image/png', 'image/webp'):
         raise HTTPException(415, detail='Upload a JPG, PNG or WebP image.')
@@ -408,6 +412,12 @@ def analyze(file: UploadFile = File(...), model: str = Form(ALLOWED_MODELS[0] if
     if video_timestamp_seconds is not None and (not 0 <= video_timestamp_seconds <= 86_400 * 7):
         raise HTTPException(400, detail='Invalid video frame timestamp.')
     video_session_id = (video_session_id or '')[:128]
+    if video_session_id.startswith('simulation:'):
+        raise HTTPException(400, detail='Reserved video session identifier.')
+    if simulated and video_session_id:
+        # Separate namespaces for real videos and each synthetic scenario.
+        import hashlib
+        video_session_id = 'simulation:' + hashlib.sha256((model + ':' + video_session_id).encode()).hexdigest()
     video_name = (video_name or '')[:255]
     try:
         location, config = STORE.analysis_context(video_session_id, location)
@@ -424,19 +434,22 @@ def analyze(file: UploadFile = File(...), model: str = Form(ALLOWED_MODELS[0] if
         )
 
     try:
-        request_json = {
-            'model': model,
-            'messages': [{'role': 'user', 'content': build_prompt(config), 'images': [base64.b64encode(image_bytes).decode('ascii')]}],
-            'stream': False,
-            'format': 'json',
-            'options': {'temperature': 0},
-        }
-        with httpx.Client(timeout=REQUEST_TIMEOUT, trust_env=False) as client:
-            response = client.post(f'{OLLAMA_BASE_URL}/api/chat', json=request_json)
-            response.raise_for_status()
-            body = response.json()
-        content = body.get('message', {}).get('content', '')
-        parsed = extract_response(content)
+        if simulated:
+            parsed = extract_response(simulation_response(model, STORE.video_frame_count(video_session_id)))
+        else:
+            request_json = {
+                'model': model,
+                'messages': [{'role': 'user', 'content': build_prompt(config), 'images': [base64.b64encode(image_bytes).decode('ascii')]}],
+                'stream': False,
+                'format': 'json',
+                'options': {'temperature': 0},
+            }
+            with httpx.Client(timeout=REQUEST_TIMEOUT, trust_env=False) as client:
+                response = client.post(f'{OLLAMA_BASE_URL}/api/chat', json=request_json)
+                response.raise_for_status()
+                body = response.json()
+            content = body.get('message', {}).get('content', '')
+            parsed = extract_response(content)
     except httpx.TimeoutException:
         message = f'The configured model did not respond within {REQUEST_TIMEOUT:g} seconds.'
         record_failure(message)
@@ -464,12 +477,13 @@ def analyze(file: UploadFile = File(...), model: str = Form(ALLOWED_MODELS[0] if
     )
     evidence_url = None
     # Evidence images have no base64 representation in browser localStorage.
-    if overall in ('violation', 'unclear') or video_name:
+    if simulated or overall in ('violation', 'unclear') or video_name:
         filename = f'{uuid4().hex}.jpg'
         evidence_url = evidence_backend().save(filename, image_bytes)
 
     result = {
         'model': model,
+        'simulated': simulated,
         'overall_status': overall,
         **fields,
         'ppe_config': config,
@@ -499,17 +513,46 @@ def evidence(filename: str):
 
 
 # Persistent state is accessible even when the Ollama model is disconnected.
+class SimulationCleanupRequest(BaseModel):
+    confirmation: Literal['CLEAR SIMULATION DATA']
+
+
+@app.post('/api/simulation/clear')
+def clear_simulation_data(payload: SimulationCleanupRequest):
+    try:
+        counts, urls = STORE.clear_simulation_records()
+    except ValueError as exc:
+        raise HTTPException(409, detail=str(exc)) from None
+    # Database transaction has committed. Delete only valid UUID files that were
+    # exclusively referenced by removed records. Never enumerate/delete a bucket.
+    evidence = evidence_backend()
+    removed = failed = skipped = 0
+    for url in urls:
+        name = evidence.name_from_url(url)
+        if not name:
+            skipped += 1
+            continue
+        try:
+            evidence.delete(name)
+            removed += 1
+        except Exception:
+            failed += 1
+    return {'deleted': counts, 'evidence_removed': removed,
+            'evidence_failed': failed, 'evidence_skipped': skipped}
+
+
 @app.get('/api/state')
-def dashboard_state():
-    return STORE.state()
+def dashboard_state(source: Literal['real', 'simulation', 'all'] = 'real'):
+    return STORE.state(source=source)
 
 
 @app.get('/api/analytics')
 def monitoring_analytics(period: Literal['7', '30', 'all'] = '7',
                          location: str = Query(default='All locations', max_length=100),
-                         policy: Literal['all', 'legacy', 'construction', 'demo', 'laboratory', 'custom'] = 'all'):
+                         policy: Literal['all', 'legacy', 'construction', 'demo', 'laboratory', 'custom'] = 'all',
+                         source: Literal['real', 'simulation', 'all'] = 'real'):
     """Aggregate SQLite analysis attempts for monitoring, never model accuracy."""
-    return STORE.analytics(period=period, location=location, policy=policy)
+    return STORE.analytics(period=period, location=location, policy=policy, source=source)
 
 
 class IncidentStatusChange(BaseModel):
@@ -646,8 +689,8 @@ def change_notification(notification_id: str, update: NotificationChange):
 
 
 @app.post('/api/notifications/mark-all-read')
-def read_all_notifications():
-    STORE.mark_all_read()
+def read_all_notifications(source: Literal['real', 'simulation', 'all'] = 'real'):
+    STORE.mark_all_read(source)
     return {'ok': True}
 
 

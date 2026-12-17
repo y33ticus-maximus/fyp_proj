@@ -50,6 +50,7 @@ export default function SessionReportPreview({
   events = [],
   onClose,
 }) {
+  const simulated = String(session.model || "").startsWith("SIMULATION:");
   const [frames, setFrames] = useState([]);
   const [selectedIds, setSelectedIds] = useState([]);
   const [recommendedIds, setRecommendedIds] = useState([]);
@@ -192,8 +193,8 @@ export default function SessionReportPreview({
         <div className="ppe-srp-paper">
           <div className="ppe-srp-paper-head">
             <span>PPE SAFETY MONITORING</span>
-            <h3>Monitoring Session Summary</h3>
-            <p>AI assessments require human verification.</p>
+            <h3>{simulated ? "Simulated Monitoring Session Summary" : "Monitoring Session Summary"}</h3>
+            <p>{simulated ? "SIMULATION ONLY — predefined results, not actual AI predictions." : "AI assessments require human verification."}</p>
           </div>
 
           <h4>Session Overview</h4>
@@ -202,7 +203,7 @@ export default function SessionReportPreview({
               ["Session", session.id],
               ["Camera", session.camera],
               ["Location", session.location],
-              ["Model", session.model],
+              [simulated ? "Analysis source" : "Model", session.model],
               ["Status", nice(session.status)],
               ["Sampling", `${session.sampling_interval_seconds}s`],
               ["Start", displayTime(session.started_at)],
@@ -216,7 +217,7 @@ export default function SessionReportPreview({
             ))}
           </div>
 
-          <h4>Performance Summary</h4>
+          <h4>{simulated ? "Simulated workflow results" : "Performance Summary"}</h4>
           <PolicySummary config={policyOf(session)} heading="Session PPE requirements" />
           <div className="ppe-srp-stat-grid">
             {[
@@ -225,7 +226,7 @@ export default function SessionReportPreview({
               ["Compliant frames", statistics.compliant_frames],
               ["Unverified", statistics.unverified_frames],
               ["Episodes", statistics.episode_count],
-              ["Average processing",
+              [simulated ? "Average simulation processing" : "Average processing",
                 statistics.average_processing_seconds == null
                   ? "—"
                   : `${Number(statistics.average_processing_seconds).toFixed(2)}s`],
@@ -280,7 +281,7 @@ export default function SessionReportPreview({
           <div className="ppe-srp-disclaimer">
             This preview summarises the report contents. The downloaded
             document is formatted as a printable A4 PDF and uses saved
-            SQLite records at the moment of export.
+            database records at the moment of export.
           </div>
         </div>
 

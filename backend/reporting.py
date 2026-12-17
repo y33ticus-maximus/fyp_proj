@@ -165,9 +165,12 @@ def render_summary_pdf(incident: dict, frames: list[dict], review: dict | None,
     doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=42, rightMargin=42,
                             topMargin=41, bottomMargin=49, title=f'PPE Incident {incident["id"]} Summary',
                             author='PPE Safety Manager')
+    simulated = str(incident.get('model') or '').startswith('SIMULATION:')
     story = [p('SAFETY MONITORING  /  INCIDENT DOCUMENTATION', 'brand'), Spacer(1, 4),
-             p('PPE Incident Summary', 'title')]
+             p('Simulated PPE Incident Summary' if simulated else 'PPE Incident Summary', 'title')]
 
+    if simulated:
+        story.append(p('SIMULATED INCIDENT - predefined test results, not an AI prediction or verified safety violation.', 'small'))
     status = _printable(incident.get('status'))
     source = 'Video upload' if incident.get('video_name') else 'Image upload'
     intro = Table([
@@ -184,7 +187,7 @@ def render_summary_pdf(incident: dict, frames: list[dict], review: dict | None,
     story.extend([intro, Spacer(1, 9)])
 
     meta = [
-        ('Location', incident.get('location'), 'Model', incident.get('model')),
+        ('Location', incident.get('location'), 'Analysis source' if simulated else 'Model', incident.get('model')),
         ('Source file', incident.get('video_name') or incident.get('camera'),
          'First detected', _sg_time(incident.get('created_at'))),
         ('Last detected', _sg_time(incident.get('last_seen_at')),
@@ -200,7 +203,7 @@ def render_summary_pdf(incident: dict, frames: list[dict], review: dict | None,
                                   ('LEFTPADDING', (0, 0), (-1, -1), 10),
                                   ('TOPPADDING', (0, 0), (-1, -1), 8),
                                   ('BOTTOMPADDING', (0, 0), (-1, -1), 8)]))
-    story.extend([metadata, p('PPE requirements at detection', 'section'), p(_printable(policy_summary(incident.get('ppe_config_json')))), p('AI-reported PPE findings', 'section')])
+    story.extend([metadata, p('PPE requirements at detection', 'section'), p(_printable(policy_summary(incident.get('ppe_config_json')))), p('Simulated PPE findings' if simulated else 'AI-reported PPE findings', 'section')])
     ppe = Table([
         [p('Helmet', 'label'), p('Safety vest', 'label'), p(footwear_label(incident.get('ppe_config_json')), 'label')],
         [p(_flag(incident.get('helmet_violation'))),
@@ -214,7 +217,7 @@ def render_summary_pdf(incident: dict, frames: list[dict], review: dict | None,
                              ('TOPPADDING', (0, 0), (-1, -1), 7),
                              ('BOTTOMPADDING', (0, 0), (-1, -1), 7)]))
     story.extend([ppe, Spacer(1, 6),
-                  p('These are model-reported assessments, not verified safety findings or model accuracy scores.', 'small')])
+                  p('These are predefined test assessments, not observations or model accuracy scores.' if simulated else 'These are model-reported assessments, not verified safety findings or model accuracy scores.', 'small')])
 
     history = (review or {}).get('history') or []
     current = (review or {}).get('currentFinding')
@@ -222,7 +225,7 @@ def render_summary_pdf(incident: dict, frames: list[dict], review: dict | None,
                'inconclusive': 'Inconclusive - more evidence required'}.get(current, 'No current human finding')
     latest_review = next((event for event in history if event.get('action') == 'review'), None)
     latest_resolution = next((event for event in history if event.get('action') == 'resolve'), None)
-    story.append(p('Human verification', 'section'))
+    story.append(p('Test human verification' if simulated else 'Human verification', 'section'))
     story.append(p(f'<b>Current finding:</b> {_printable(finding)}'))
     if latest_review and current:
         story.append(p(f'<b>Reviewed by:</b> {_printable(latest_review.get("reviewer"))} '
@@ -234,7 +237,7 @@ def render_summary_pdf(incident: dict, frames: list[dict], review: dict | None,
     if incident.get('video_name'):
         story.append(p('Video reports show selected saved frames, not the playable source video. '
                        'Repeated frames can show the same person.', 'small'))
-    story.append(p('AI findings are unverified. Appearance alone cannot establish certified safety footwear.', 'small'))
+    story.append(p('Test review findings do not establish a real safety concern. Evidence images are not used to generate simulated outcomes.' if simulated else 'AI findings are unverified. Appearance alone cannot establish certified safety footwear.', 'small'))
 
     indexed = {int(f['id']): f for f in frames}
     selected_frames = [indexed[i] for i in selected_ids if i in indexed]
@@ -260,13 +263,13 @@ def render_summary_pdf(incident: dict, frames: list[dict], review: dict | None,
         heading = (f'Frame {idx} - {_video_time(frame.get("video_seconds"))}'
                    if incident.get('video_name') else 'Saved photograph')
         detail = [p(f'<b>{_printable(heading)}</b>'),
-                  p(f'<b>Model outcome:</b> {_printable(frame.get("overall_status"))}'),
+                  p(f'<b>{"Simulated outcome" if simulated else "Model outcome"}:</b> {_printable(frame.get("overall_status"))}'),
                   p(f'Helmet: {_flag(frame.get("helmet_violation"))}', 'small'),
                   p(f'Vest: {_flag(frame.get("vest_violation"))}', 'small'),
                   p(f'{footwear_label(incident.get("ppe_config_json"))}: {_flag(frame.get("boots_violation"))}', 'small')]
         workers = frame.get('workers') or []
         if workers:
-            detail.append(p(f'Worker descriptions saved: {len(workers)}', 'small'))
+            detail.append(p(f'{"Simulated worker entries" if simulated else "Worker descriptions saved"}: {len(workers)}', 'small'))
         frame_row = Table([[picture, detail]], colWidths=[223, 284])
         frame_row.setStyle(TableStyle([('BOX', (0, 0), (-1, -1), .5, line),
                                        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
@@ -281,7 +284,7 @@ def render_summary_pdf(incident: dict, frames: list[dict], review: dict | None,
         canvas.line(42, 34, A4[0] - 42, 34)
         canvas.setFont('Helvetica', 8)
         canvas.setFillColor(muted)
-        canvas.drawString(42, 23, f'PPE Incident #{incident["id"]}  |  Generated {_sg_time(datetime.now(timezone.utc).isoformat())}')
+        canvas.drawString(42, 23, f'{"SIMULATION | " if simulated else ""}PPE Incident #{incident["id"]}  |  Generated {_sg_time(datetime.now(timezone.utc).isoformat())}')
         canvas.drawRightString(A4[0] - 42, 23, f'Page {doc_obj.page}')
 
     doc.build(story, onFirstPage=page_footer, onLaterPages=page_footer)

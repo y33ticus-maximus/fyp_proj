@@ -102,6 +102,8 @@ export default function AnalysisUpload({ onResult, active = true }) {
   const [reviewUnclearBoots, setReviewUnclearBoots] = useState(false);
   const [model, setModel] = useState('qwen3.8:27b');
   const [models, setModels] = useState(['qwen3.8:27b']);
+  const [simulationModels, setSimulationModels] = useState([]);
+  const simulated = model.startsWith('SIMULATION:');
   const [available, setAvailable] = useState([]);
   const [connected, setConnected] = useState(false);
   const [connectionMessage, setConnectionMessage] = useState('Checking backend...');
@@ -154,6 +156,7 @@ export default function AnalysisUpload({ onResult, active = true }) {
         const choices = Array.isArray(data.models) && data.models.length
           ? data.models : ['qwen3.8:27b'];
         setModels(choices);
+        setSimulationModels(Array.isArray(data.simulation_models) ? data.simulation_models : []);
         setModel((previous) => choices.includes(previous) ? previous : choices[0]);
         setAvailable(Array.isArray(data.available) ? data.available : []);
         setConnected(Boolean(data.connected));
@@ -332,15 +335,17 @@ export default function AnalysisUpload({ onResult, active = true }) {
       <form onSubmit={submit} className="analysis-form analysis-compact-form">
         <div className="analysis-settings-row">
           <label className="analysis-field">
-            <span>AI model</span>
+            <span>Analysis model / simulation scenario</span>
             <select value={model} disabled={videoRunning || busy}
               onChange={(event) => setModel(event.target.value)}>
-              {models.map((name) => (
+              <optgroup label="Real AI">{models.map((name) => (
                 <option key={name} value={name}>
                   {name}{connected && !available.includes(name) ? ' (not found)' : ''}
                 </option>
-              ))}
+              ))}</optgroup>
+              {simulationModels.length > 0 && <optgroup label="Demo mode (not AI)">{simulationModels.map(name => <option key={name} value={name}>{name}</option>)}</optgroup>}
             </select>
+            {simulated && <small className="analysis-error">DEMO MODE: predefined results, not image recognition. Use approved test media only. Cycle advances across saved video frames; a single image uses its first scenario. Select Simulation records in the dashboard to review them.</small>}
           </label>
           <LocationField className="analysis-field" value={location} onChange={setLocation} disabled={videoRunning || busy} active={active}/>
           <label className="analysis-field">
@@ -503,7 +508,7 @@ export default function AnalysisUpload({ onResult, active = true }) {
         <div className="ppe-results-column">
         <div className="ppe-media-card ppe-ai-output" aria-live="polite">
           <div className="ppe-output-title">
-            <h3>AI analysis results</h3>
+            <h3>{(currentResult ? currentResult.simulated : simulated) ? "Simulated analysis results" : "AI analysis results"}</h3>
             {currentResult && <span className={`ppe-overall-chip ppe-overall-${currentResult.overall_status}`}>
               {statusText(currentResult.overall_status)}
             </span>}
@@ -518,7 +523,7 @@ export default function AnalysisUpload({ onResult, active = true }) {
           )}
           {currentResult && (
             <>
-              <p className="ppe-overall-heading">{OVERALL_TEXT[currentResult.overall_status] || 'Analysis complete'}</p>
+              <p className="ppe-overall-heading">{currentResult.simulated ? "SIMULATED — " : ""}{OVERALL_TEXT[currentResult.overall_status] || 'Analysis complete'}</p>
               {Array.isArray(currentResult.validation_warnings)
                 && currentResult.validation_warnings.length > 0 && (
                 <div className="ppe-consistency-warning" role="alert">
@@ -577,7 +582,7 @@ export default function AnalysisUpload({ onResult, active = true }) {
                     : `Incident #${currentResult.incident_id} created. Evidence is available under Details.`
                   : 'No incident was created for this result.'}
               </p>
-              <p className="ppe-media-caption">These are model-reported classifications, not verified bounding boxes. Visual appearance alone cannot confirm certified safety footwear.</p>
+              <p className="ppe-media-caption">{currentResult.simulated ? "Simulated values are predetermined; the photograph was not analysed by AI." : "These are model-reported classifications, not verified bounding boxes. Visual appearance alone cannot confirm certified safety footwear."}</p>
             </>
           )}
         </div>

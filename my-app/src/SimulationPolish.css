@@ -1,0 +1,8 @@
+/* Explicit simulation labels and guarded cleanup. */
+.ppe-simulation-banner { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; }
+.ppe-simulation-notice { padding:12px 14px; margin:10px 0; border:1px solid #d97706; border-radius:9px; color:inherit; }
+.ppe-clear-simulation { border-color:#b45309 !important; color:inherit; }
+.ppe-cleanup-modal { max-width:560px; }
+.ppe-cleanup-modal form { display:grid; gap:14px; }
+.ppe-cleanup-modal label { display:grid; gap:6px; }
+.ppe-cleanup-modal .ppe-modal-heading-actions { flex-wrap:wrap; }

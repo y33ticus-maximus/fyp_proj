@@ -128,7 +128,7 @@ class TelegramIncidentNotifier:
                 conn.execute(f"""
                     CREATE TRIGGER {TRIGGER_NAME}
                     AFTER INSERT ON incidents
-                    WHEN NEW.legacy_key IS NULL AND (
+                    WHEN NEW.legacy_key IS NULL AND substr(COALESCE(NEW.model,''),1,11) <> 'SIMULATION:' AND (
                         NEW.helmet_violation = 'yes' OR
                         NEW.vest_violation = 'yes' OR
                         NEW.boots_violation = 'yes'
@@ -144,7 +144,7 @@ class TelegramIncidentNotifier:
                     CREATE TRIGGER {UPDATE_TRIGGER_NAME}
                     AFTER UPDATE OF helmet_violation, vest_violation, boots_violation
                     ON incidents
-                    WHEN NEW.legacy_key IS NULL
+                    WHEN NEW.legacy_key IS NULL AND substr(COALESCE(NEW.model,''),1,11) <> 'SIMULATION:'
                       AND (
                         NEW.helmet_violation = 'yes' OR
                         NEW.vest_violation = 'yes' OR
@@ -185,7 +185,7 @@ class TelegramIncidentNotifier:
                     CREATE OR REPLACE FUNCTION ppe_queue_telegram_new_incident()
                     RETURNS TRIGGER AS $ppe$
                     BEGIN
-                        IF NEW.legacy_key IS NULL AND
+                        IF NEW.legacy_key IS NULL AND substr(COALESCE(NEW.model,''),1,11) <> 'SIMULATION:' AND
                            (NEW.helmet_violation='yes' OR NEW.vest_violation='yes'
                             OR NEW.boots_violation='yes') THEN
                             IF TG_OP='INSERT' THEN
@@ -254,14 +254,14 @@ class TelegramIncidentNotifier:
                 SET status='skipped'
                 WHERE status='pending' AND incident_id IN (
                     SELECT id FROM incidents
-                    WHERE status IN ('Resolved', 'Dismissed', 'Archived')
+                    WHERE status IN ('Resolved', 'Dismissed', 'Archived') OR substr(COALESCE(model,''),1,11) = 'SIMULATION:'
                 )
             """)
             row = conn.execute("""
                 SELECT q.incident_id, i.*
                 FROM telegram_alert_outbox q
                 JOIN incidents i ON i.id=q.incident_id
-                WHERE q.status='pending' AND q.due_at<=?
+                WHERE q.status='pending' AND q.due_at<=? AND substr(COALESCE(i.model,''),1,11) <> 'SIMULATION:'
                 ORDER BY q.incident_id
                 LIMIT 1
             """, (now,)).fetchone()

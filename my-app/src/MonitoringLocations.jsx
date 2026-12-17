@@ -71,7 +71,7 @@ export default function MonitoringLocations() {
       <div className="ppe-config-actions"><span>{count} of 3 requirements enabled</span><button type="button" className="outline-button" disabled={busy} onClick={() => setDraft(null)}>Cancel</button><button type="submit" disabled={busy || !count || !draft.name.trim()}>{busy ? 'Saving…' : 'Save location'}</button></div>
     </form>}
     {data && <><section className="panel"><PolicySummary config={data.default_config} heading="Global fallback for unregistered locations"/><p className="muted">Edit the fallback on the PPE Configuration page. Registered locations override it for new analyses and sessions only.</p></section>
-      <p className="muted">All-time historical statistics by location name (case-insensitive). Compliance is model-reported among decisive predictions, including different historical policies; not a verified safety rate.</p>
+      <p className="muted">All-time real AI statistics (simulation excluded) by location name (case-insensitive). Compliance is model-reported among decisive predictions, including different historical policies; not a verified safety rate.</p>
       <div className="ppe-locations-grid">{data.locations.map(item => <article className="panel ppe-location-card" key={item.id}>
         <div className="ppe-service-header"><h2>{item.name}</h2><button type="button" className="outline-button" disabled={busy || !!draft} onClick={() => start(item)}>Edit</button></div>
         <PolicySummary config={item.config} heading="Current location profile"/>

@@ -149,25 +149,25 @@ export default function ReportPreview({ incident, frames, review, onClose }) {
           <div className="ppe-report-paper" aria-label="Report content preview">
             <div className="ppe-report-document-heading">
               <span>PPE SAFETY MONITORING</span>
-              <h3>Incident Summary</h3>
-              <small>AI assessments are not verified safety findings.</small>
+              <h3>{incident.simulated ? "Simulated Incident Summary" : "Incident Summary"}</h3>
+              <small>{incident.simulated ? "SIMULATION ONLY — predefined results, not an actual AI prediction or safety violation." : "AI assessments are not verified safety findings."}</small>
             </div>
             <div className="ppe-report-metadata">
               <div><span>Incident</span><strong>#{incident.id} · {incident.status}</strong></div>
               <div><span>Location</span><strong>{incident.location}</strong></div>
-              <div><span>Model</span><strong>{incident.model || 'Not recorded'}</strong></div>
+              <div><span>{incident.simulated ? "Analysis source" : "Model"}</span><strong>{incident.model || 'Not recorded'}</strong></div>
               <div><span>Detected</span><strong>{displayTime(incident.createdAt)}</strong></div>
               <div><span>Source</span><strong>{incident.videoName || incident.camera || 'Manual upload'}</strong></div>
               <div><span>Saved analyses</span><strong>{frames.length}</strong></div>
             </div>
             <PolicySummary config={incident.ppe_config} />
-            <h4>AI-reported PPE concerns</h4>
+            <h4>{incident.simulated ? "Simulated PPE findings" : "AI-reported PPE concerns"}</h4>
             <div className="ppe-report-ppe">
               <span>Helmet: <strong>{ppeLabel(incident.helmetViolation)}</strong></span>
               <span>Vest: <strong>{ppeLabel(incident.vestViolation)}</strong></span>
               <span>{footwearLabel(incident.ppe_config)}: <strong>{ppeLabel(incident.bootsViolation)}</strong></span>
             </div>
-            <h4>Human verification</h4>
+            <h4>{incident.simulated ? "Test human verification" : "Human verification"}</h4>
             <p><strong>{findingLabels[review.currentFinding] || 'Not human verified'}</strong></p>
             {latestReview && review.currentFinding && (
               <p className="ppe-report-secondary">{latestReview.reviewer}: {latestReview.notes}</p>

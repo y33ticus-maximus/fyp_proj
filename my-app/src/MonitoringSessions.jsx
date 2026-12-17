@@ -247,6 +247,7 @@ function eventDescription(event) {
 
 export default function MonitoringSessions({
   initialSessionId = null,
+  dataSource = "real",
   onOpenIncident,
   onOpenLive,
 }) {
@@ -288,7 +289,7 @@ export default function MonitoringSessions({
       refreshing = true;
 
       try {
-        const data = await api("/api/live/sessions");
+        const data = await api(`/api/live/sessions?source=${dataSource}`);
         if (cancelled) return;
         const list = Array.isArray(data.sessions) ? data.sessions
           : Array.isArray(data) ? data : [];
@@ -349,7 +350,7 @@ export default function MonitoringSessions({
       cancelled = true;
       clearInterval(timer);
     };
-  }, [selectedId, refreshKey]);
+  }, [selectedId, refreshKey, dataSource]);
 
   // Individual session: get the latest 500 saved frame records,
   // along with the saved incidents and event log.
@@ -688,7 +689,7 @@ export default function MonitoringSessions({
               <div className="ppe-ms-session-data">
                 <div><small>Sampling</small>
                   <strong>{item.sampling_interval_seconds}s</strong></div>
-                <div><small>AI model</small>
+                <div><small>{String(item.model || "").startsWith("SIMULATION:") ? "Analysis source" : "AI model"}</small>
                   <strong>{item.model || "?"}</strong></div>
                 <div><small>Frames</small>
                   <strong>{stats?.analysed_frames ?? "?"}</strong></div>
@@ -744,7 +745,7 @@ export default function MonitoringSessions({
             <span><b>Ended</b> {
               session.ended_at ? time(session.ended_at) : "Ongoing"
             }</span>
-            <span><b>AI model</b> {session.model}</span>
+            <span><b>{String(session.model || "").startsWith("SIMULATION:") ? "Analysis source" : "AI model"}</b> {session.model}</span>
             <span><b>Interval</b> {session.sampling_interval_seconds}s</span>
             <span><b>Last successful analysis</b> {
               time(session.last_successful_analysis_at)

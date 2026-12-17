@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from typing import Literal
 
 from ppe_config import encode
+from simulation import MODELS as SIMULATION_MODELS, sql_scope
 from storage import utc_now
 
 
@@ -394,10 +395,10 @@ class LiveSessions:
             "frames": frames,
         }
 
-    def list_sessions(self, limit=50):
+    def list_sessions(self, limit=50, source="real"):
         with self.store.connect() as conn:
-            rows = conn.execute("""
-                SELECT * FROM monitoring_sessions
+            rows = conn.execute(f"""
+                SELECT * FROM monitoring_sessions WHERE {sql_scope(source)}
                 ORDER BY started_at DESC
                 LIMIT ?
             """, (limit,)).fetchall()
@@ -417,7 +418,7 @@ def install_live_session_routes(app, store, allowed_models):
 
     @router.post("/sessions")
     def start_monitoring(request: StartSession):
-        if request.model not in allowed_models:
+        if request.model not in allowed_models and request.model not in SIMULATION_MODELS:
             raise HTTPException(
                 400, detail="Model is not enabled in backend/.env."
             )
@@ -432,8 +433,8 @@ def install_live_session_routes(app, store, allowed_models):
             handle_error(error)
 
     @router.get("/sessions")
-    def monitoring_sessions(limit: int = Query(50, ge=1, le=100)):
-        return sessions.list_sessions(limit)
+    def monitoring_sessions(limit: int = Query(50, ge=1, le=100), source: str = Query("real", pattern="^(real|simulation|all)$")):
+        return sessions.list_sessions(limit, source)
 
     @router.get("/sessions/{session_id}")
     def monitoring_session_details(

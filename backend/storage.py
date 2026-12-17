@@ -191,8 +191,10 @@ class PPEStore:
         session_ids = f'SELECT id FROM monitoring_sessions WHERE {sim}'
         with self.connect() as conn:
             conn.execute('BEGIN IMMEDIATE')
-            if conn.execute(f"SELECT id FROM monitoring_sessions WHERE {sim} AND status='running' LIMIT 1").fetchone():
-                raise ValueError('Stop all simulated live sessions before clearing simulation data.')
+            # A hidden browser tab can interrupt monitoring without ending it.
+            # Only explicitly stopped simulation sessions are safe to remove.
+            if conn.execute(f"SELECT id FROM monitoring_sessions WHERE {sim} AND COALESCE(status, '') <> 'stopped' LIMIT 1").fetchone():
+                raise ValueError('Stop all running or interrupted simulated live sessions before clearing simulation data.')
             # Refuse inconsistent mixed-source relationships instead of modifying real records.
             for table, key, target in (('analyses', 'incident_id', incident_ids),
                                        ('analyses', 'monitoring_session_id', session_ids),

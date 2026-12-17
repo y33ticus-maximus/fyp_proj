@@ -155,6 +155,34 @@ def test_cleanup_refuses_running_sessions_and_preserves_real_sessions(setup):
         assert conn.execute('SELECT COUNT(*) FROM session_events WHERE monitoring_session_id=?',(sim,)).fetchone()[0]==0
 
 
+
+def test_cleanup_refuses_interrupted_session_until_explicitly_stopped(setup):
+    c, store, _ = setup
+    app = FastAPI()
+    install_live_session_routes(app, store, main.ALLOWED_MODELS)
+    live = TestClient(app)
+    started = live.post('/api/live/sessions', json={
+        'camera': 'CAM-SIM', 'location': 'Lab',
+        'model': 'SIMULATION: Cycle', 'sampling_interval_seconds': 5,
+    })
+    assert started.status_code == 200, started.text
+    sid = started.json()['session']['id']
+    url = f'/api/live/sessions/{sid}'
+    interrupted = live.post(url + '/interrupt', json={'reason': 'browser_inactive'})
+    assert interrupted.status_code == 200, interrupted.text
+    assert interrupted.json()['status'] == 'interrupted'
+    payload = {'confirmation': 'CLEAR SIMULATION DATA'}
+    result = c.post('/api/simulation/clear', json=payload)
+    assert result.status_code == 409, result.text
+    assert live.get(url).json()['session']['status'] == 'interrupted'
+    stopped = live.post(url + '/stop')
+    assert stopped.status_code == 200, stopped.text
+    assert stopped.json()['status'] == 'stopped'
+    result = c.post('/api/simulation/clear', json=payload)
+    assert result.status_code == 200, result.text
+    assert result.json()['deleted']['monitoring_sessions'] == 1
+
+
 def test_cleanup_refuses_mixed_source_references(setup):
     c, store, _=setup
     sim=c.post('/api/analyze',files=image(),data={'model':'SIMULATION: Missing helmet'}).json()['incident_id']

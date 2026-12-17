@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 import logging
 import os
 from pathlib import Path
+from ppe_config import footwear_label
 import re
 import sqlite3
 import threading
@@ -257,9 +258,7 @@ class TelegramIncidentNotifier:
                 )
             """)
             row = conn.execute("""
-                SELECT q.incident_id, i.issue, i.location, i.camera, i.worker_count,
-                       i.created_at, i.helmet_violation, i.vest_violation,
-                       i.boots_violation, i.evidence_url
+                SELECT q.incident_id, i.*
                 FROM telegram_alert_outbox q
                 JOIN incidents i ON i.id=q.incident_id
                 WHERE q.status='pending' AND q.due_at<=?
@@ -281,7 +280,7 @@ class TelegramIncidentNotifier:
             label for key, label in [
                 ("helmet_violation", "Helmet"),
                 ("vest_violation", "Safety vest"),
-                ("boots_violation", "Protective boots (visual)"),
+                ("boots_violation", footwear_label(row.get("ppe_config_json")) if row.get("ppe_config_json") else "Protective boots (visual)"),
             ] if row.get(key) == "yes"
         ]
         try:

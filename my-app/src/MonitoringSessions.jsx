@@ -1,3 +1,4 @@
+import { PolicySummary, footwearLabel, policyOf } from "./PPEConfiguration";
 import { useEffect, useMemo, useState } from "react";
 import "./MonitoringSessions.css";
 import SessionReportPreview from "./SessionReportPreview";
@@ -220,13 +221,14 @@ function frameConcerns(frame) {
   return [
     ["helmet", "Helmet"],
     ["vest", "Safety vest"],
-    ["boots", "Boots"],
+    ["boots", footwearLabel(policyOf(frame))],
   ]
     .filter(([key]) => frame?.[`${key}_violation`] === "yes")
     .map(([, name]) => name);
 }
 
 function ppeLabel(value) {
+  if (value === "not_assessed") return "Not assessed";
   if (value === "yes") return "Missing / flagged";
   if (value === "no") return "No violation detected";
   return "Unclear";
@@ -569,6 +571,7 @@ export default function MonitoringSessions({
       </div>
     </div>
 
+    {selectedId && session && <PolicySummary config={policyOf(session)} heading="Session PPE requirements" />}
     {error && <div className="ppe-ms-error" role="alert">{error}</div>}
 
     {!selectedId ? <>
@@ -939,7 +942,7 @@ export default function MonitoringSessions({
               <option value="all">All concerns</option>
               <option value="helmet">Helmet</option>
               <option value="vest">Safety vest</option>
-              <option value="boots">Boots</option>
+              <option value="boots">Footwear</option>
             </select>
 
             <select value={frameEpisodeFilter}
@@ -1058,7 +1061,7 @@ export default function MonitoringSessions({
                   <div className="ppe-ms-frame-ppe">
                     {["helmet", "vest", "boots"].map((item) => (
                       <div key={item}>
-                        <span>{title(item)}</span>
+                        <span>{item === "boots" ? footwearLabel(policyOf(session)) : title(item)}</span>
                         <strong className={
                           pickedFrame[`${item}_violation`] || "unclear"
                         }>

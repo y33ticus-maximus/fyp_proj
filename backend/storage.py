@@ -11,8 +11,11 @@ from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import sqlite3
+from uuid import uuid4
+from location_config import location_key
 from live_schema import migrate_live_schema
 from pg_compat import postgres_enabled, postgres_connection
+from ppe_config import DEFAULT, decode, encode, footwear_label
 
 SGT = timezone(timedelta(hours=8))
 ALERT_STATES = {'violation', 'unclear'}
@@ -28,7 +31,7 @@ def issue_for_result(result: dict) -> tuple[str, str, str, str]:
     for key, token, description in (
         ('helmet_violation', 'helmet', 'Missing hard hat'),
         ('vest_violation', 'vest', 'Missing safety vest'),
-        ('boots_violation', 'boots', 'Missing protective boots (visual)'),
+        ('boots_violation', 'boots', 'Unsuitable enclosed footwear' if footwear_label(result.get('ppe_config')) == 'Enclosed footwear' else 'Missing protective boots (visual)'),
     ):
         if result.get(key) == 'yes':
             tokens.append(token)
@@ -54,6 +57,7 @@ class PPEStore:
         self.initialize()
         if not self.use_postgres:
             migrate_live_schema(self.path)
+        self.migrate_ppe_config()
 
     @contextmanager
     def connect(self):
@@ -159,6 +163,123 @@ class PPEStore:
                     ON incident_reviews(incident_id, id);
             ''')
 
+    def migrate_ppe_config(self):
+        """Add nullable snapshots only. Never backfill or change legacy results."""
+        with self.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            conn.execute('CREATE TABLE IF NOT EXISTS ppe_settings (id INTEGER PRIMARY KEY, config_json TEXT NOT NULL)')
+            conn.execute('CREATE TABLE IF NOT EXISTS ppe_video_policies (video_session_id TEXT PRIMARY KEY, config_json TEXT NOT NULL)')
+            conn.execute('CREATE TABLE IF NOT EXISTS ppe_locations (id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, config_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)')
+            if self.use_postgres:
+                conn.execute('ALTER TABLE ppe_video_policies ADD COLUMN IF NOT EXISTS location_name TEXT')
+            elif 'location_name' not in {row['name'] for row in conn.execute('PRAGMA table_info(ppe_video_policies)')}:
+                conn.execute('ALTER TABLE ppe_video_policies ADD COLUMN location_name TEXT')
+            for table in ('incidents', 'analyses', 'monitoring_sessions'):
+                if self.use_postgres:
+                    conn.execute(f'ALTER TABLE {table} ADD COLUMN IF NOT EXISTS ppe_config_json TEXT')
+                else:
+                    columns = {row['name'] for row in conn.execute(f'PRAGMA table_info({table})')}
+                    if 'ppe_config_json' not in columns:
+                        conn.execute(f'ALTER TABLE {table} ADD COLUMN ppe_config_json TEXT')
+
+    def get_ppe_config(self, conn=None):
+        if conn is None:
+            with self.connect() as connection:
+                return self.get_ppe_config(connection)
+        row = conn.execute('SELECT config_json FROM ppe_settings WHERE id=1').fetchone()
+        return decode(row['config_json']) if row else dict(DEFAULT)
+
+    def set_ppe_config(self, config):
+        with self.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            conn.execute('INSERT INTO ppe_settings (id, config_json) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET config_json=excluded.config_json', (encode(config),))
+        return config
+
+    @staticmethod
+    def _location_record(row):
+        return {'id': row['id'], 'name': row['name'], 'config': decode(row['config_json']),
+                'created_at': row['created_at'], 'updated_at': row['updated_at']}
+
+    def list_locations(self):
+        with self.connect() as conn:
+            rows = conn.execute('SELECT * FROM ppe_locations ORDER BY name_key').fetchall()
+            counts = conn.execute("""SELECT location, COUNT(*) AS total,
+                SUM(CASE WHEN overall_status='compliant' THEN 1 ELSE 0 END) AS compliant,
+                SUM(CASE WHEN overall_status='violation' THEN 1 ELSE 0 END) AS violations
+                FROM analyses GROUP BY location""").fetchall()
+            incidents = conn.execute('SELECT location, COUNT(*) AS total FROM incidents GROUP BY location').fetchall()
+            default = self.get_ppe_config(conn)
+        stats = {}
+        for row in counts:
+            group = stats.setdefault(location_key(row['location']), {'analyses': 0, 'compliant': 0, 'violations': 0, 'incidents': 0})
+            for key, column in [('analyses', 'total'), ('compliant', 'compliant'), ('violations', 'violations')]:
+                group[key] += int(row[column] or 0)
+        for row in incidents:
+            stats.setdefault(location_key(row['location']), {'analyses': 0, 'compliant': 0, 'violations': 0, 'incidents': 0})['incidents'] += int(row['total'])
+        items = []
+        for row in rows:
+            item = self._location_record(row)
+            group = stats.get(row['name_key'], {'analyses': 0, 'compliant': 0, 'violations': 0, 'incidents': 0})
+            decisive = group['compliant'] + group['violations']
+            item['stats'] = {**group, 'compliance_rate': round(100 * group['compliant'] / decisive, 1) if decisive else None}
+            items.append(item)
+        return {'locations': items, 'default_config': default}
+
+    def create_location(self, name, config):
+        now = utc_now()
+        identity = uuid4().hex
+        with self.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if conn.execute('SELECT id FROM ppe_locations WHERE name_key=?', (location_key(name),)).fetchone():
+                raise ValueError('A location with that name already exists.')
+            conn.execute('INSERT INTO ppe_locations (id, name, name_key, config_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+                         (identity, name, location_key(name), encode(config), now, now))
+            return self._location_record(conn.execute('SELECT * FROM ppe_locations WHERE id=?', (identity,)).fetchone())
+
+    def update_location(self, identity, config):
+        with self.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if not conn.execute('SELECT id FROM ppe_locations WHERE id=?', (identity,)).fetchone():
+                return None
+            conn.execute('UPDATE ppe_locations SET config_json=?, updated_at=? WHERE id=?', (encode(config), utc_now(), identity))
+            return self._location_record(conn.execute('SELECT * FROM ppe_locations WHERE id=?', (identity,)).fetchone())
+
+    def resolve_location(self, location, conn=None):
+        if conn is None:
+            with self.connect() as connection:
+                return self.resolve_location(location, connection)
+        if location is not None:
+            row = conn.execute('SELECT * FROM ppe_locations WHERE name_key=?', (location_key(location),)).fetchone()
+            if row:
+                return row['name'], decode(row['config_json'])
+        return location, self.get_ppe_config(conn)
+
+    def analysis_context(self, video_session_id='', location=None):
+        if not video_session_id:
+            return self.resolve_location(location)
+        with self.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            name, config = self.resolve_location(location, conn)
+            row = conn.execute('SELECT config_json, location_name FROM ppe_video_policies WHERE video_session_id=?', (video_session_id,)).fetchone()
+            if row:
+                locked = row['location_name']
+                if locked is None and location is not None:
+                    previous = conn.execute('SELECT location FROM analyses WHERE video_session_id=? ORDER BY id LIMIT 1', (video_session_id,)).fetchone()
+                    locked = previous['location'] if previous else name
+                    if location_key(locked) != location_key(name):
+                        raise ValueError('This video is locked to another location. Start a new video analysis.')
+                    conn.execute('UPDATE ppe_video_policies SET location_name=? WHERE video_session_id=?', (locked, video_session_id))
+                if locked is not None and name is not None and location_key(locked) != location_key(name):
+                    raise ValueError('This video is locked to another location. Start a new video analysis.')
+                return locked if locked is not None else name, decode(row['config_json'])
+            if conn.execute('SELECT id FROM analyses WHERE video_session_id=? LIMIT 1', (video_session_id,)).fetchone():
+                raise ValueError('This video began before PPE configuration was recorded. Start a new video analysis.')
+            conn.execute('INSERT INTO ppe_video_policies (video_session_id, config_json, location_name) VALUES (?, ?, ?)', (video_session_id, encode(config), name))
+            return name, config
+
+    def analysis_config(self, video_session_id='', location=None):
+        return self.analysis_context(video_session_id, location)[1]
+
     def save_analysis(self, result: dict, *, video_session_id: str = '',
                       video_name: str = '', video_seconds: float | None = None) -> dict:
         "Save each prediction, with at most one alert incident per uploaded video."
@@ -191,15 +312,15 @@ class PPEStore:
                         return 'yes'
                     if 'unclear' in values:
                         return 'unclear'
-                    return 'no' if 'no' in values else None
+                    return 'no' if 'no' in values else ('not_assessed' if 'not_assessed' in values else None)
 
                 helmet = merge_flag(previous['helmet_violation'], result.get('helmet_violation'))
                 vest = merge_flag(previous['vest_violation'], result.get('vest_violation'))
                 boots = merge_flag(previous['boots_violation'], result.get('boots_violation'))
-                aggregate = {'overall_status': 'violation' if 'yes' in (helmet, vest, boots) else 'unclear',
+                aggregate = {'ppe_config': result.get('ppe_config'), 'overall_status': 'violation' if 'yes' in (helmet, vest, boots) else 'unclear',
                              'helmet_violation': helmet, 'vest_violation': vest, 'boots_violation': boots}
                 issue_key, _, next_status, severity = issue_for_result(aggregate)
-                reported = [name for name, value in (('helmet', helmet), ('vest', vest), ('boots', boots))
+                reported = [footwear_label(result.get('ppe_config')) if name == 'boots' else name for name, value in (('helmet', helmet), ('vest', vest), ('boots', boots))
                             if value == 'yes']
                 issue = ('Video PPE concerns: ' + ', '.join(reported)) if reported else 'Video PPE assessment unclear'
                 # Never undo an explicit safety-manager resolution/dismissal.
@@ -233,7 +354,7 @@ class PPEStore:
                 first_second = seconds
                 if session:
                     issue = ('Video PPE concerns: ' + ', '.join(
-                        name for name, flag in (
+                        (footwear_label(result.get('ppe_config')) if name == 'boots' else name) for name, flag in (
                             ('helmet', result.get('helmet_violation')),
                             ('vest', result.get('vest_violation')),
                             ('boots', result.get('boots_violation')),
@@ -261,6 +382,7 @@ class PPEStore:
                       result.get('processing_seconds'), result.get('evidence_url'),
                       now, now, session or None, video_name or None, first_second, seconds))
                 incident_id = cur.lastrowid
+                conn.execute('UPDATE incidents SET ppe_config_json=? WHERE id=?', (encode(result.get('ppe_config')), incident_id))
                 action = 'created'
                 conn.execute('''
                     INSERT INTO notifications(incident_id, is_read, created_at)
@@ -302,13 +424,15 @@ class PPEStore:
                   int(bool(result.get('review_unclear_boots'))), incident_id,
                   result.get('error_text'), json.dumps(result, ensure_ascii=False)))
             analysis_id = cur.lastrowid
+            conn.execute('UPDATE analyses SET ppe_config_json=? WHERE id=?', (encode(result.get('ppe_config')), analysis_id))
         return {'analysis_id': analysis_id, 'incident_id': incident_id,
                 'incident_action': action}
 
     def save_failure(self, *, model: str, location: str, camera: str, message: str,
                      processing_seconds: float, video_session_id: str = '',
-                     video_name: str = '', video_seconds: float | None = None):
+                     video_name: str = '', video_seconds: float | None = None, ppe_config=None):
         data = {
+            'ppe_config': ppe_config,
             'model': model, 'overall_status': 'error', 'location': location,
             'camera': camera, 'worker_count': 0, 'processing_seconds': processing_seconds,
             'error_text': message[:500], 'analyzed_at': utc_now(),
@@ -550,12 +674,13 @@ class PPEStore:
             rows = conn.execute('''
                 SELECT id, analyzed_at, overall_status, video_seconds, evidence_url,
                        model, helmet_violation, vest_violation, boots_violation,
-                       worker_count, result_json
+                       worker_count, result_json, ppe_config_json
                 FROM analyses WHERE incident_id = ? ORDER BY id ASC
             ''', (incident_id,)).fetchall()
         frames = []
         for row in rows:
             frame = dict(row)
+            frame['ppe_config'] = decode(frame.pop('ppe_config_json', None))
             raw_result = frame.pop('result_json', None)
             try:
                 result = json.loads(raw_result) if raw_result else {}
@@ -582,7 +707,7 @@ class PPEStore:
                         if not isinstance(value, str):
                             return None
                         value = value.strip().lower()
-                        return value if value in {'worn', 'missing', 'unclear'} else None
+                        return value if value in {'worn', 'missing', 'unclear', 'not_assessed'} else None
 
                     workers.append({
                         'position': position,
@@ -603,7 +728,7 @@ class PPEStore:
         return dict(row) if row else None
 
     def analytics(self, period: str = '7', location: str = '',
-                  *, reference_time: datetime | None = None) -> dict:
+                  *, reference_time: datetime | None = None, policy: str = 'all') -> dict:
         """Aggregate saved model attempts, not incidents or verified safety findings.
 
         A video can create many analysis rows but only one incident. All grouping
@@ -621,6 +746,13 @@ class PPEStore:
         if location and location != 'All locations':
             clauses.append('location = ?')
             params.append(location)
+        if policy == 'legacy':
+            clauses.append('ppe_config_json IS NULL')
+        elif policy in ('construction', 'demo', 'laboratory', 'custom'):
+            clauses.append('ppe_config_json LIKE ?')
+            params.append(f'%\"profile\": \"{policy}\"%')
+        elif policy != 'all':
+            raise ValueError('Invalid PPE profile.')
         where = ('WHERE ' + ' AND '.join(clauses)) if clauses else ''
         day_expr = ("to_char(analyzed_at::timestamptz AT TIME ZONE 'Asia/Singapore', 'YYYY-MM-DD')"
                     if self.use_postgres else "date(analyzed_at, '+8 hours')")
@@ -778,6 +910,7 @@ class PPEStore:
             except (ValueError, TypeError):
                 time_str = '—'
             items.append({
+                'ppe_config': decode(d.get('ppe_config_json')),
                 'id': d['id'], 'issue': d['issue'], 'status': d['status'],
                 'severity': d['severity'], 'location': d['location'], 'camera': d['camera'],
                 'source': d['source'], 'model': d['model'], 'workerCount': d['worker_count'],

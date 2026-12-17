@@ -9,6 +9,7 @@ from xml.sax.saxutils import escape
 from fastapi import HTTPException, Response
 from pydantic import BaseModel, Field
 from reporting import saved_evidence_path
+from ppe_config import summary as policy_summary, footwear_label
 from evidence_store import available_evidence
 
 SGT = timezone(timedelta(hours=8))
@@ -334,6 +335,7 @@ def render_pdf(session, metrics, incidents, events,
         ("Camera", session["camera"]),
         ("Location", session["location"]),
         ("AI model", session["model"]),
+        ("PPE requirements", policy_summary(session.get("ppe_config_json"))),
         ("Status", pretty(session["status"])),
         ("Sampling interval", str(session["sampling_interval_seconds"]) + " seconds"),
         ("Started", sg_time(session["started_at"])),
@@ -463,7 +465,7 @@ def render_pdf(session, metrics, incidents, events,
                         height=height * scale)
 
         concerns = [
-            name.title() for name in ("helmet", "vest", "boots")
+            (footwear_label(session.get("ppe_config_json")) if name == "boots" else name.title()) for name in ("helmet", "vest", "boots")
             if frame.get(name + "_violation") == "yes"
         ]
 

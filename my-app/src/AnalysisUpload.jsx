@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import VideoSampler from './VideoSampler';
+import { LocationField } from './MonitoringLocations';
+import { PolicySummary, footwearLabel } from './PPEConfiguration';
 import { estimateFrameCount, LARGE_JOB_FRAME_THRESHOLD, validSamplingInterval } from './videoSampling';
 import './MediaAnalysis.css';
 
@@ -12,12 +14,14 @@ const OVERALL_TEXT = {
 };
 
 function ppeText(value) {
+  if (value === "not_assessed") return "Not assessed";
   if (value === 'yes') return '❌ Violation';
   if (value === 'no') return '✅ No violation';
   return '⚠️ Unclear';
 }
 
 function ppeIcon(value) {
+  if (value === "not_assessed") return "N/A";
   if (value === 'yes') return '❌';
   if (value === 'no') return '✅';
   return '⚠️';
@@ -88,7 +92,7 @@ function useObjectUrl(file) {
 }
 
 /** Upload a single image OR analyse frames from a video using the same FastAPI endpoint. */
-export default function AnalysisUpload({ onResult }) {
+export default function AnalysisUpload({ onResult, active = true }) {
   const [file, setFile] = useState(null);
   const [videoFile, setVideoFile] = useState(null);
   const [videoDuration, setVideoDuration] = useState(null);
@@ -338,13 +342,7 @@ export default function AnalysisUpload({ onResult }) {
               ))}
             </select>
           </label>
-          <label className="analysis-field">
-            <span>Location</span>
-            <input type="text" maxLength="100"
-              disabled={videoRunning || busy}
-              value={location}
-              onChange={(event) => setLocation(event.target.value)} />
-          </label>
+          <LocationField className="analysis-field" value={location} onChange={setLocation} disabled={videoRunning || busy} active={active}/>
           <label className="analysis-field">
             <span>Camera / source</span>
             <input type="text" maxLength="50"
@@ -439,7 +437,7 @@ export default function AnalysisUpload({ onResult }) {
                 setReviewUnclearBoots(event.target.checked)
               } />
             <span>
-              Notify for unclear boots (manual review).
+              Notify for unclear footwear (manual review).
               Off by default to avoid alerts when feet are out of view.
             </span>
           </label>
@@ -534,11 +532,12 @@ export default function AnalysisUpload({ onResult }) {
                   </ul>
                 </div>
               )}
+              <PolicySummary config={currentResult.ppe_config} />
               <div className="ppe-category-list">
                 {[
                   ['Helmet', currentResult.helmet_violation],
                   ['Safety vest', currentResult.vest_violation],
-                  ['Boots (visual)', currentResult.boots_violation],
+                  [footwearLabel(currentResult.ppe_config), currentResult.boots_violation],
                 ].map(([name, value]) => (
                   <div className="ppe-category-row" key={name}>
                     <span>{name}</span>
@@ -556,14 +555,14 @@ export default function AnalysisUpload({ onResult }) {
                   <summary>Per-worker assessments ({currentResult.workers.length})</summary>
                   <div className="ppe-workers-scroll">
                     <table>
-                      <thead><tr><th>Position</th><th>Helmet</th><th>Vest</th><th>Boots</th></tr></thead>
+                      <thead><tr><th>Position</th><th>Helmet</th><th>Vest</th><th>{footwearLabel(currentResult.ppe_config)}</th></tr></thead>
                       <tbody>
                         {currentResult.workers.map((worker, index) => (
                           <tr key={`${index}-${worker.position || 'worker'}`}>
                             <td>{worker.position || `Worker ${index + 1}`}</td>
-                            <td>{worker.helmet || 'unclear'}</td>
-                            <td>{worker.vest || 'unclear'}</td>
-                            <td>{worker.boots || 'unclear'}</td>
+                            <td>{worker.helmet === 'not_assessed' ? 'Not assessed' : worker.helmet || 'unclear'}</td>
+                            <td>{worker.vest === 'not_assessed' ? 'Not assessed' : worker.vest || 'unclear'}</td>
+                            <td>{worker.boots === 'not_assessed' ? 'Not assessed' : worker.boots || 'unclear'}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -604,7 +603,7 @@ export default function AnalysisUpload({ onResult }) {
           <div className="ppe-history-scroll">
             <table>
               <thead>
-                <tr><th>Frame</th><th>Helmet</th><th>Vest</th><th>Boots</th><th>Overall</th></tr>
+                <tr><th>Frame</th><th>Helmet</th><th>Vest</th><th>Footwear</th><th>Overall</th></tr>
               </thead>
               <tbody>
                 {filteredFrames.map((frame) => (

@@ -1,4 +1,5 @@
-﻿import { useEffect, useState } from "react";
+import { PolicySummary, policyOf } from "./PPEConfiguration";
+import { useEffect, useState } from "react";
 import "./SessionReportPreview.css";
 
 const MAX_FRAMES = 6;
@@ -216,6 +217,7 @@ export default function SessionReportPreview({
           </div>
 
           <h4>Performance Summary</h4>
+          <PolicySummary config={policyOf(session)} heading="Session PPE requirements" />
           <div className="ppe-srp-stat-grid">
             {[
               ["Frames analysed", statistics.analysed_frames],

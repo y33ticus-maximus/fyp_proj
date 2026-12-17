@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, BarChart, Bar } from "recharts";
 import "./App.css";
 import AnalysisUpload from "./AnalysisUpload";
+import PPEConfiguration, { PolicySummary, footwearLabel, profileNames } from "./PPEConfiguration";
+import SystemHealth from "./SystemHealth";
+import MonitoringLocations from "./MonitoringLocations";
 import ReportPreview from "./ReportPreview";
 import LiveCamera from "./LiveCamera";
 import MonitoringSessions from "./MonitoringSessions";
@@ -310,7 +313,7 @@ useEffect(() => {
   const activePpeSignals = [
     { name: 'Helmet', filter: 'Helmet', tone: 'helmet' },
     { name: 'Safety vest', filter: 'Safety vest', tone: 'vest' },
-    { name: 'Boots', filter: 'Boots', tone: 'boots' },
+    { name: 'Footwear', filter: 'Boots', tone: 'boots' },
     { name: 'Unclear / unverified', filter: 'Unclear', tone: 'unclear' },
   ].map((signal) => ({
     ...signal,
@@ -414,6 +417,7 @@ useEffect(() => {
 }, [selectedFrameIndex]);
 
 function reviewLabel(value) {
+  if (value === "not_assessed") return "Not assessed";
   if (value === "yes") return "❌ Violation";
   if (value === "no") return "✅ No violation";
   if (value === "unclear") return "⚠️ Unclear";
@@ -421,6 +425,7 @@ function reviewLabel(value) {
 }
 
 function reviewIcon(value) {
+  if (value === "not_assessed") return "N/A";
   if (value === "yes") return "❌";
   if (value === "no") return "✅";
   if (value === "unclear") return "⚠️";
@@ -428,6 +433,7 @@ function reviewIcon(value) {
 }
 
 function workerPpeLabel(value) {
+  if (value === "not_assessed") return "Not assessed";
   if (value === 'worn') return 'Worn';
   if (value === 'missing') return 'Missing';
   if (value === 'unclear') return 'Unclear';
@@ -621,6 +627,8 @@ function workerPpeClass(value) {
             ['history', 'Incident history', '◷'],
             ['telegram', 'Telegram Alerts', '?'],
             ['analytics', 'Monitoring analytics', '▥'],
+            ['ppe-config', 'PPE Configuration', '⚙'],
+            ['locations', 'Monitoring Locations', '⌖'],
           ].map(([id, label, glyph]) => (
             <button
               key={id}
@@ -691,7 +699,7 @@ function workerPpeClass(value) {
       </header>
 
       <div className={activePage === 'analysis' ? '' : 'ppe-hidden-panel'}>
-        <AnalysisUpload onResult={handleAnalysisResult} />
+        <AnalysisUpload onResult={handleAnalysisResult} active={activePage === "analysis"} />
       </div>
 
       {storageError && <div className="feedback" role="alert">{storageError}<button className="text-button" onClick={() => setStorageError("")}>Dismiss</button></div>}
@@ -699,6 +707,7 @@ function workerPpeClass(value) {
 
       <div className={activePage === 'live' ? '' : 'ppe-hidden-panel'}>
         <LiveCamera
+          active={activePage === "live"}
           onResult={refreshData}
           onOpenIncidents={() => openIncidentQueue()}
           onOpenSession={(id) => { setSessionToOpen(id); setActivePage("sessions"); }}
@@ -745,6 +754,8 @@ function workerPpeClass(value) {
             <Metric title="Recorded incidents" value={stats.incidents}
               note={`${stats.analyses} saved analysis attempts`} symbol="▤" tone="violet" />
           </section>
+
+          <SystemHealth />
 
           <div className="ppe-command-upper-grid">
             <section className="panel ppe-command-trend" aria-labelledby="ppe-overview-trend-heading">
@@ -842,7 +853,7 @@ function workerPpeClass(value) {
 
           <div className="ppe-command-method-note" role="note">
             <span aria-hidden="true">ⓘ</span>
-            <p><strong>How to read these numbers:</strong> Unverified boots: {stats.bootsUnverified} · Unclear: {stats.unclear} · No workers: {stats.noWorkers} · Failed analyses: {stats.failed}. Results span all configured AI models and are not accuracy scores. Unclear and failed assessments do not count as compliant. Earlier imported incidents count towards incidents, but not compliance trends without saved analysis history.</p>
+            <p><strong>How to read these numbers:</strong> Unverified footwear: {stats.bootsUnverified} · Unclear: {stats.unclear} · No workers: {stats.noWorkers} · Failed analyses: {stats.failed}. Results span all configured AI models and PPE profiles; different profiles have different compliance rules. These are not accuracy scores. Unclear and failed assessments do not count as compliant. Earlier imported incidents count towards incidents, but not compliance trends without saved analysis history.</p>
           </div>
         </>
       )}
@@ -867,6 +878,8 @@ function workerPpeClass(value) {
       )}
 
       {activePage === 'analytics' && <MonitoringAnalytics />}
+      {activePage === 'ppe-config' && <PPEConfiguration />}
+      {activePage === 'locations' && <MonitoringLocations />}
 
       {activePage === 'incidents' && (
       <section className="panel"><div className="table-heading"><div><h2>Incident management</h2><p className="muted">Open and under-review incidents only. Archive using X to preserve records in history.</p></div><select aria-label="Filter incidents" value={filter} onChange={(e) => setFilter(e.target.value)}>{["All", "Open", "Review"].map((status) => <option key={status}>{status}</option>)}</select></div>
@@ -1021,6 +1034,7 @@ function workerPpeClass(value) {
 
       {selected && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setSelectedId(null); }}><section className="detail-modal" role="dialog" aria-modal="true" aria-labelledby="detail-heading"><div className="modal-heading"><div><p className="eyebrow">INCIDENT #{selected.id}</p><h2 id="detail-heading">{selected.issue}</h2></div><div className="ppe-modal-heading-actions"><button type="button" className="outline-button" disabled={detailsLoading || reviewLoading} onClick={() => setReportOpen(true)}>Generate report</button><button type="button" className="outline-button" onClick={() => setSelectedId(null)} aria-label="Close incident details">✕</button></div></div>
         
+        <PolicySummary config={selected.ppe_config} />
         {selected.videoName && videoDetailFrames.length > 0 ? (
           <div className="incident-frame-review">
 
@@ -1054,7 +1068,7 @@ function workerPpeClass(value) {
                   <strong>{reviewLabel(selectedDetailFrame?.vest_violation)}</strong>
                 </div>
                 <div>
-                  <span>Boots</span>
+                  <span>{footwearLabel(selected.ppe_config)}</span>
                   <strong>{reviewLabel(selectedDetailFrame?.boots_violation)}</strong>
                 </div>
               </div>
@@ -1098,7 +1112,7 @@ function workerPpeClass(value) {
                       <th>Time</th>
                       <th>Helmet</th>
                       <th>Vest</th>
-                      <th>Boots</th>
+                      <th>{footwearLabel(selected.ppe_config)}</th>
                     </tr>
                   </thead>
 
@@ -1187,7 +1201,7 @@ function workerPpeClass(value) {
                     <th>Worker / position</th>
                     <th>Helmet</th>
                     <th>Safety vest</th>
-                    <th>Boots</th>
+                    <th>{footwearLabel(selected.ppe_config)}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1301,7 +1315,7 @@ function workerPpeClass(value) {
               <span>PPE assessment</span>
               <span>Helmet: <strong>{reviewLabel(selected.helmetViolation)}</strong></span>
               <span>Vest: <strong>{reviewLabel(selected.vestViolation)}</strong></span>
-              <span>Boots: <strong>{reviewLabel(selected.bootsViolation)}</strong></span>
+              <span>{footwearLabel(selected.ppe_config)}: <strong>{reviewLabel(selected.bootsViolation)}</strong></span>
             </div>
           )}
         </section>
@@ -1712,6 +1726,7 @@ function IncidentFilters({ search, onSearch, severity, onSeverity, ppe, onPpe, s
 
 function MonitoringAnalytics() {
   const [period, setPeriod] = useState('7');
+  const [policy, setPolicy] = useState('all');
   const [location, setLocation] = useState('All locations');
   const [refreshKey, setRefreshKey] = useState(0);
   const [analytics, setAnalytics] = useState(null);
@@ -1728,7 +1743,7 @@ function MonitoringAnalytics() {
       if (refreshing || document.hidden) return;
       refreshing = true;
       try {
-        const query = new URLSearchParams({ period, location });
+        const query = new URLSearchParams({ period, location, policy });
         const result = await apiJson(`/api/analytics?${query}`);
         if (!cancelled) {
           setAnalytics(result);
@@ -1744,7 +1759,7 @@ function MonitoringAnalytics() {
     void loadAnalytics();
     const timer = setInterval(() => { void loadAnalytics(); }, 30000);
     return () => { cancelled = true; clearInterval(timer); };
-  }, [period, location, refreshKey]);
+  }, [period, location, policy, refreshKey]);
 
   const summary = analytics?.summary;
   const categories = analytics?.categories || [];
@@ -1758,12 +1773,12 @@ function MonitoringAnalytics() {
           <h2>Monitoring analytics</h2>
           <p className="muted">Identify recurring PPE concerns, compare locations and track model workload.</p>
         </div>
-        <span className="ppe-analytics-badge">SQLite analysis history</span>
+        <span className="ppe-analytics-badge">Saved analysis history</span>
       </section>
       <p className="ppe-monitoring-notice">
         These are model-reported assessments, not verified safety findings or accuracy scores.
         Each analysed image or video frame counts as one attempt, even when several frames belong to one incident.
-        Earlier browser incidents without saved analyses are excluded.
+        Earlier browser incidents without saved analyses are excluded. Mixed profiles use different compliance rules; filter by profile for a more meaningful comparison. Custom configurations may still differ.
       </p>
 
       <div className="ppe-analytics-controls">
@@ -1791,6 +1806,7 @@ function MonitoringAnalytics() {
               )}
             </select>
           </label>
+          <label><span className="ppe-analytics-control-label">PPE profile</span><select value={policy} onChange={event => setPolicy(event.target.value)}><option value="all">All profiles</option><option value="legacy">Legacy (not recorded)</option>{Object.entries(profileNames).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></label>
           <button type="button" className="ppe-analytics-reload" onClick={() => setRefreshKey((key) => key + 1)}>
             Refresh
           </button>
@@ -1804,7 +1820,7 @@ function MonitoringAnalytics() {
           <div className="ppe-analytics-metrics">
             <AnalyticsMetric title="Analysed images / frames" value={summary?.total ?? 0} note="Saved model attempts in period" />
             <AnalyticsMetric title="Reported PPE violations" value={summary?.violations ?? 0} note="Model-reported; not verified" />
-            <AnalyticsMetric title="Unclear / failed assessments" value={summary?.needsReview ?? 0} note="Includes unverified boots and errors" />
+            <AnalyticsMetric title="Unclear / failed assessments" value={summary?.needsReview ?? 0} note="Includes unverified footwear and errors" />
             <AnalyticsMetric title="Average processing time" value={summary?.avgSeconds == null ? '—' : `${summary.avgSeconds}s`} note="Seconds per saved attempt" />
           </div>
 
@@ -1846,7 +1862,7 @@ function MonitoringAnalytics() {
               <div className="ppe-analytics-category-list">
                 {categories.map((item) => (
                   <div className="ppe-analytics-category" key={item.name}>
-                    <div><span>{item.name}</span><strong>{item.count}</strong></div>
+                    <div><span>{item.name === "Boots" && policy !== "legacy" ? "Footwear" : item.name}</span><strong>{item.count}</strong></div>
                     <div className="ppe-analytics-category-track">
                       <span style={{ width: `${100 * item.count / categoryMax}%` }} />
                     </div>

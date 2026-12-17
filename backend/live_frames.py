@@ -12,6 +12,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
 from live_sessions import SessionError
 from storage import issue_for_result, utc_now
+from ppe_config import build_prompt, classify, decode, footwear_label
 
 
 # One simultaneous live Qwen request per FastAPI process.
@@ -25,7 +26,7 @@ def merge_flag(old, new):
         return "yes"
     if "unclear" in (old, new):
         return "unclear"
-    return "no" if "no" in (old, new) else None
+    return "no" if "no" in (old, new) else ("not_assessed" if "not_assessed" in (old, new) else None)
 
 
 def event(conn, session_id, kind, details=None, incident_id=None):
@@ -172,7 +173,7 @@ class LiveFrameStore:
                     name for name in ("helmet", "vest", "boots")
                     if result.get(f"{name}_violation") == "yes"
                 ]
-                issue = "Live PPE concerns: " + ", ".join(flagged)
+                issue = "Live PPE concerns: " + ", ".join(footwear_label(session.get("ppe_config_json")) if name == "boots" else name for name in flagged)
                 episode_id = "E-" + uuid4().hex[:12]
 
                 cursor = conn.execute("""
@@ -216,6 +217,7 @@ class LiveFrameStore:
                 })
 
                 incident_id = cursor.lastrowid
+                conn.execute("UPDATE incidents SET ppe_config_json=? WHERE id=?", (session.get("ppe_config_json"), incident_id))
                 action = "created"
 
                 conn.execute("""
@@ -270,7 +272,7 @@ class LiveFrameStore:
                     WHERE id=?
                 """, (
                     issue_key,
-                    "Live PPE concerns: " + ", ".join(concerns),
+                    "Live PPE concerns: " + ", ".join(footwear_label(session.get("ppe_config_json")) if name == "boots" else name for name in concerns),
                     severity, now, now,
                     flags["helmet"], flags["vest"], flags["boots"],
                     result.get("worker_count"),
@@ -391,6 +393,7 @@ class LiveFrameStore:
                 "sequence": sequence,
             })
 
+            conn.execute("UPDATE analyses SET ppe_config_json=? WHERE id=?", (session.get("ppe_config_json"), cursor.lastrowid))
             if incident_id is not None:
                 episode_state = conn.execute("""
                     SELECT episode_state FROM incidents WHERE id=?
@@ -438,6 +441,9 @@ def install_live_frame_routes(
 
         if session["status"] == "stopped":
             raise HTTPException(409, "Monitoring session has stopped.")
+        config = decode(session.get("ppe_config_json"))
+        if config is None:
+            raise HTTPException(409, "This session has no recorded PPE configuration. Stop it and start a new session.")
 
         if session["model"] not in allowed_models:
             raise HTTPException(400, "Session model is not enabled.")
@@ -478,6 +484,7 @@ def install_live_frame_routes(
             def record_failure(message, status_code):
                 failure = {
                     "model": session["model"],
+                    "ppe_config": config,
                     "overall_status": "error",
                     "worker_count": 0,
                     "processing_seconds": round(
@@ -504,7 +511,7 @@ def install_live_frame_routes(
                     "model": session["model"],
                     "messages": [{
                         "role": "user",
-                        "content": prompt,
+                        "content": build_prompt(config),
                         "images": [
                             base64.b64encode(
                                 image_bytes
@@ -552,9 +559,7 @@ def install_live_frame_routes(
                 time.monotonic() - started, 2
             )
 
-            overall, warnings = validated_overall_status(
-                parsed
-            )
+            overall, warnings, fields, workers = classify(parsed, config, validated_overall_status)
 
             # For live monitoring, contradictory reports of
             # missing PPE need verification, not an automatic
@@ -576,14 +581,10 @@ def install_live_frame_routes(
             result = {
                 "model": session["model"],
                 "overall_status": overall,
-                "helmet_violation": parsed.helmet_violation,
-                "vest_violation": parsed.vest_violation,
-                "boots_violation": parsed.boots_violation,
+                **fields,
+                "ppe_config": config,
                 "worker_count": parsed.worker_count,
-                "workers": [
-                    worker.model_dump()
-                    for worker in parsed.workers
-                ],
+                "workers": workers,
                 "validation_warnings": warnings,
                 "review_unclear_boots": False,
                 "processing_seconds": duration,

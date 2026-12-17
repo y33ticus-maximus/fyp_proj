@@ -1,4 +1,4 @@
-﻿"""Live PPE monitoring session management.
+"""Live PPE monitoring session management.
 
 Stage 2A: Sessions, settings, interruptions, events and history.
 Stage 2B will add frame inference and episode processing.
@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 from typing import Literal
 
+from ppe_config import encode
 from storage import utc_now
 
 
@@ -113,16 +114,17 @@ class LiveSessions:
                     f"session: {existing['id']}."
                 )
 
+            location, config = self.store.resolve_location(location, conn)
             conn.execute("""
                 INSERT INTO monitoring_sessions (
                     id, camera, location, model,
                     started_at, status,
                     sampling_interval_seconds,
-                    last_heartbeat_at
-                ) VALUES (?, ?, ?, ?, ?, 'running', ?, ?)
+                    last_heartbeat_at, ppe_config_json
+                ) VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?)
             """, (
                 session_id, camera, location, model,
-                now, interval, now,
+                now, interval, now, encode(config),
             ))
 
             self._event(
@@ -362,7 +364,7 @@ class LiveSessions:
                         overall_status, worker_count,
                         helmet_violation, vest_violation,
                         boots_violation, processing_seconds,
-                        evidence_url, incident_id, error_text
+                        evidence_url, incident_id, error_text, ppe_config_json
                     FROM analyses
                     WHERE monitoring_session_id=?
                     ORDER BY id DESC

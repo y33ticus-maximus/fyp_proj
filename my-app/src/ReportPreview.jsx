@@ -1,3 +1,4 @@
+import { PolicySummary, footwearLabel } from "./PPEConfiguration";
 import { useEffect, useState } from 'react';
 import './ReportPreview.css';
 
@@ -16,7 +17,7 @@ function videoTime(value) {
 }
 
 function ppeLabel(value) {
-  return { yes: 'Reported missing', no: 'No violation reported', unclear: 'Unclear' }[value] || 'Not recorded';
+  return { yes: 'Reported missing', no: 'No violation reported', unclear: 'Unclear', not_assessed: 'Not assessed' }[value] || 'Not recorded';
 }
 
 function recommendationReason(frame) {
@@ -159,11 +160,12 @@ export default function ReportPreview({ incident, frames, review, onClose }) {
               <div><span>Source</span><strong>{incident.videoName || incident.camera || 'Manual upload'}</strong></div>
               <div><span>Saved analyses</span><strong>{frames.length}</strong></div>
             </div>
+            <PolicySummary config={incident.ppe_config} />
             <h4>AI-reported PPE concerns</h4>
             <div className="ppe-report-ppe">
               <span>Helmet: <strong>{ppeLabel(incident.helmetViolation)}</strong></span>
               <span>Vest: <strong>{ppeLabel(incident.vestViolation)}</strong></span>
-              <span>Boots: <strong>{ppeLabel(incident.bootsViolation)}</strong></span>
+              <span>{footwearLabel(incident.ppe_config)}: <strong>{ppeLabel(incident.bootsViolation)}</strong></span>
             </div>
             <h4>Human verification</h4>
             <p><strong>{findingLabels[review.currentFinding] || 'Not human verified'}</strong></p>

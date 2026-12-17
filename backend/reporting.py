@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
+from ppe_config import summary as policy_summary, footwear_label
 import re
 from xml.sax.saxutils import escape
 
@@ -119,7 +120,7 @@ def _video_time(value):
 
 def _flag(value):
     return {'yes': 'Reported missing', 'no': 'No reported violation',
-            'unclear': 'Unclear'}.get(value, 'Not recorded')
+            'unclear': 'Unclear', 'not_assessed': 'Not assessed'}.get(value, 'Not recorded')
 
 
 def render_summary_pdf(incident: dict, frames: list[dict], review: dict | None,
@@ -199,9 +200,9 @@ def render_summary_pdf(incident: dict, frames: list[dict], review: dict | None,
                                   ('LEFTPADDING', (0, 0), (-1, -1), 10),
                                   ('TOPPADDING', (0, 0), (-1, -1), 8),
                                   ('BOTTOMPADDING', (0, 0), (-1, -1), 8)]))
-    story.extend([metadata, p('AI-reported PPE findings', 'section')])
+    story.extend([metadata, p('PPE requirements at detection', 'section'), p(_printable(policy_summary(incident.get('ppe_config_json')))), p('AI-reported PPE findings', 'section')])
     ppe = Table([
-        [p('Helmet', 'label'), p('Safety vest', 'label'), p('Boots', 'label')],
+        [p('Helmet', 'label'), p('Safety vest', 'label'), p(footwear_label(incident.get('ppe_config_json')), 'label')],
         [p(_flag(incident.get('helmet_violation'))),
          p(_flag(incident.get('vest_violation'))),
          p(_flag(incident.get('boots_violation')))],
@@ -262,7 +263,7 @@ def render_summary_pdf(incident: dict, frames: list[dict], review: dict | None,
                   p(f'<b>Model outcome:</b> {_printable(frame.get("overall_status"))}'),
                   p(f'Helmet: {_flag(frame.get("helmet_violation"))}', 'small'),
                   p(f'Vest: {_flag(frame.get("vest_violation"))}', 'small'),
-                  p(f'Boots: {_flag(frame.get("boots_violation"))}', 'small')]
+                  p(f'{footwear_label(incident.get("ppe_config_json"))}: {_flag(frame.get("boots_violation"))}', 'small')]
         workers = frame.get('workers') or []
         if workers:
             detail.append(p(f'Worker descriptions saved: {len(workers)}', 'small'))

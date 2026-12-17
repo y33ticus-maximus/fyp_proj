@@ -109,6 +109,9 @@ class ResultConsistencyTests(unittest.TestCase):
                     patch.object(main, 'EVIDENCE_DIR', Path(temp_dir)), \
                     patch.object(main, 'STORE') as store, \
                     patch.object(main.httpx, 'Client', FakeOllamaClient):
+                # Provide the real location/policy contract instead of a generic MagicMock.
+                from ppe_config import DEFAULT
+                store.analysis_context.return_value = ('Test site', dict(DEFAULT))
                 store.save_analysis.return_value = {
                     'analysis_id': 1, 'incident_id': 1, 'incident_action': 'created'
                 }

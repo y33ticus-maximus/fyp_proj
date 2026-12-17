@@ -1,6 +1,8 @@
 
+import { PolicySummary, footwearLabel, policyOf } from "./PPEConfiguration";
 import { useEffect, useRef, useState } from "react";
 import "./LiveCamera.css";
+import { LocationField } from "./MonitoringLocations";
 
 const SESSION_KEY = "ppe-live-session-v1";
 
@@ -42,7 +44,7 @@ function displaySeconds(value) {
     : "—";
 }
 
-export default function LiveCamera({ onResult, onOpenIncidents, onOpenSession }) {
+export default function LiveCamera({ onResult, onOpenIncidents, onOpenSession, active = true }) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const sessionRef = useRef(null);
@@ -697,15 +699,7 @@ export default function LiveCamera({ onResult, onOpenIncidents, onOpenSession })
                 onChange={(e) => setCameraName(e.target.value)}
               />
             </label>
-            <label>
-              Location
-              <input
-                value={location}
-                maxLength={100}
-                disabled={monitoring}
-                onChange={(e) => setLocation(e.target.value)}
-              />
-            </label>
+            <LocationField value={location} onChange={setLocation} disabled={monitoring} active={active}/>
           </div>
 
           <label>
@@ -827,13 +821,13 @@ export default function LiveCamera({ onResult, onOpenIncidents, onOpenSession })
               <div className="ppe-live-ppe-values">
                 {["helmet", "vest", "boots"].map((item) => (
                   <div key={item}>
-                    <span>{item}</span>
+                    <span>{item === "boots" ? footwearLabel(currentResult.ppe_config) : item}</span>
                     <strong>
                       {currentResult[`${item}_violation`] === "yes"
                         ? "Missing"
                         : currentResult[`${item}_violation`] === "no"
                           ? "No violation"
-                          : "Unclear"}
+                          : currentResult[`${item}_violation`] === "not_assessed" ? "Not assessed" : "Unclear"}
                     </strong>
                   </div>
                 ))}
@@ -851,6 +845,7 @@ export default function LiveCamera({ onResult, onOpenIncidents, onOpenSession })
 
         <div className="panel">
           <h3>Current Monitoring Session</h3>
+          {session?.id && <PolicySummary config={policyOf(session)} heading="Session PPE requirements" />}
           <p className="muted">Session ID</p>
           <strong className="ppe-live-session-id">
             {session?.id || "No session started"}

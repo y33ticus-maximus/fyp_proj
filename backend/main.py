@@ -21,7 +21,10 @@ import httpx
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from storage import PPEStore
+from ppe_config import PPEConfig, build_prompt, classify
 from evidence_store import EvidenceStore
+from location_config import LocationCreate
+from system_health import system_health
 from demo_auth import install_demo_auth
 from reporting import available_evidence_ids, recommend_summary_frames, render_summary_pdf
 
@@ -327,6 +330,32 @@ def health():
     return {'status': 'ready', 'ollama_configured': bool(OLLAMA_BASE_URL), 'models': ALLOWED_MODELS, 'database': 'ready', 'database_engine': 'postgres' if STORE.use_postgres else 'sqlite', 'evidence_storage': 'neon' if EVIDENCE_STORE.enabled else 'local'}
 
 
+@app.get('/api/system-health')
+def service_health():
+    return system_health(STORE, evidence_backend(), OLLAMA_BASE_URL, ALLOWED_MODELS)
+
+
+@app.get('/api/locations')
+def list_locations():
+    return STORE.list_locations()
+
+
+@app.post('/api/locations', status_code=201)
+def add_location(location: LocationCreate):
+    try:
+        return STORE.create_location(location.name, location.config.snapshot())
+    except ValueError as error:
+        raise HTTPException(409, detail=str(error)) from None
+
+
+@app.put('/api/locations/{location_id}')
+def edit_location(location_id: str, config: PPEConfig):
+    result = STORE.update_location(location_id, config.snapshot())
+    if result is None:
+        raise HTTPException(404, detail='Location not found.')
+    return result
+
+
 @app.get('/api/models')
 def available_models():
     """Check which allowed model names are currently present on Ollama."""
@@ -341,6 +370,16 @@ def available_models():
         return {'connected': True, 'models': ALLOWED_MODELS, 'available': [m for m in ALLOWED_MODELS if m in known], 'deployment': OLLAMA_LOCATION}
     except (httpx.HTTPError, ValueError, KeyError):
         return {'connected': False, 'models': ALLOWED_MODELS, 'available': [], 'error': 'Cannot reach the configured Ollama server. Check its address and your network access.'}
+
+
+@app.get('/api/ppe-config')
+def get_ppe_config():
+    return STORE.get_ppe_config()
+
+
+@app.put('/api/ppe-config')
+def save_ppe_config(config: PPEConfig):
+    return STORE.set_ppe_config(config.snapshot())
 
 
 @app.post('/api/analyze')
@@ -370,6 +409,10 @@ def analyze(file: UploadFile = File(...), model: str = Form(ALLOWED_MODELS[0] if
         raise HTTPException(400, detail='Invalid video frame timestamp.')
     video_session_id = (video_session_id or '')[:128]
     video_name = (video_name or '')[:255]
+    try:
+        location, config = STORE.analysis_context(video_session_id, location)
+    except ValueError as error:
+        raise HTTPException(409, detail=str(error)) from None
     started = time.monotonic()
 
     def record_failure(message: str):
@@ -377,13 +420,13 @@ def analyze(file: UploadFile = File(...), model: str = Form(ALLOWED_MODELS[0] if
             model=model, location=location, camera=camera, message=message,
             processing_seconds=round(time.monotonic() - started, 2),
             video_session_id=video_session_id, video_name=video_name,
-            video_seconds=video_timestamp_seconds,
+            video_seconds=video_timestamp_seconds, ppe_config=config,
         )
 
     try:
         request_json = {
             'model': model,
-            'messages': [{'role': 'user', 'content': PROMPT, 'images': [base64.b64encode(image_bytes).decode('ascii')]}],
+            'messages': [{'role': 'user', 'content': build_prompt(config), 'images': [base64.b64encode(image_bytes).decode('ascii')]}],
             'stream': False,
             'format': 'json',
             'options': {'temperature': 0},
@@ -416,8 +459,8 @@ def analyze(file: UploadFile = File(...), model: str = Form(ALLOWED_MODELS[0] if
         raise HTTPException(502, detail=message) from None
 
     duration = round(time.monotonic() - started, 2)
-    overall, warnings = validated_overall_status(
-        parsed, review_unclear_boots=review_unclear_boots
+    overall, warnings, fields, workers = classify(
+        parsed, config, validated_overall_status, review_unclear_boots
     )
     evidence_url = None
     # Evidence images have no base64 representation in browser localStorage.
@@ -428,12 +471,11 @@ def analyze(file: UploadFile = File(...), model: str = Form(ALLOWED_MODELS[0] if
     result = {
         'model': model,
         'overall_status': overall,
-        'helmet_violation': parsed.helmet_violation,
-        'vest_violation': parsed.vest_violation,
-        'boots_violation': parsed.boots_violation,
+        **fields,
+        'ppe_config': config,
         'review_unclear_boots': review_unclear_boots,
         'worker_count': parsed.worker_count,
-        'workers': [worker.model_dump() for worker in parsed.workers],
+        'workers': workers,
         'validation_warnings': warnings,
         'processing_seconds': duration,
         'analyzed_at': datetime.now(timezone.utc).isoformat(),
@@ -464,9 +506,10 @@ def dashboard_state():
 
 @app.get('/api/analytics')
 def monitoring_analytics(period: Literal['7', '30', 'all'] = '7',
-                         location: str = Query(default='All locations', max_length=100)):
+                         location: str = Query(default='All locations', max_length=100),
+                         policy: Literal['all', 'legacy', 'construction', 'demo', 'laboratory', 'custom'] = 'all'):
     """Aggregate SQLite analysis attempts for monitoring, never model accuracy."""
-    return STORE.analytics(period=period, location=location)
+    return STORE.analytics(period=period, location=location, policy=policy)
 
 
 class IncidentStatusChange(BaseModel):

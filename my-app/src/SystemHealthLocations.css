@@ -1,0 +1,29 @@
+.ppe-system-health {margin:0 0 20px;}
+.ppe-service-header {display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;}
+.ppe-service-header h2 {margin:4px 0;overflow-wrap:anywhere;}
+.ppe-service-header p {margin:4px 0 12px;}
+.ppe-service-actions {display:flex;gap:8px;flex-wrap:wrap;}
+.ppe-service-grid {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;}
+.ppe-service-tile {border:1px solid #94a3b855;border-radius:10px;padding:12px;display:grid;align-content:start;gap:8px;min-width:0;overflow-wrap:anywhere;}
+.ppe-service-row {display:flex;gap:6px;align-items:center;justify-content:space-between;flex-wrap:wrap;}
+.ppe-service-tile small,.ppe-service-mode {font-size:12px;opacity:.85;line-height:1.45;}
+.ppe-health-label {font-size:11px;font-weight:700;border:1px solid currentColor;border-radius:999px;padding:3px 7px;display:inline-flex;gap:5px;align-items:center;white-space:nowrap;}
+.ppe-health-label i {width:6px;height:6px;border-radius:50%;background:currentColor;}
+.ppe-health-online {color:#15803d;background:#22c55e14;}
+.ppe-health-limited,.ppe-health-not_configured {color:#a16207;background:#eab30814;}
+.ppe-health-unavailable {color:#dc2626;background:#ef444414;}
+.ppe-health-unknown {color:inherit;opacity:.75;}
+.ppe-health-footer {margin-top:10px;}
+.ppe-locations-page {display:grid;gap:16px;}
+.ppe-locations-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;}
+.ppe-location-card {min-width:0;}
+.ppe-location-stats {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
+.ppe-location-stats div {display:grid;gap:4px;border-top:1px solid #94a3b855;padding-top:8px;}
+.ppe-location-stats small {font-size:11px;opacity:.85;}
+.ppe-location-stats strong {font-size:18px;}
+.ppe-location-field {display:grid;gap:7px;min-width:0;}
+.ppe-location-field select,.ppe-location-field input,.ppe-locations-page .ppe-config-select input {width:100%;min-width:0;padding:10px;border:1px solid #94a3b877;border-radius:8px;background:transparent;color:inherit;font:inherit;}
+.ppe-location-field select option {color:#1e293b;background:white;}
+.ppe-location-field small {font-size:11px;line-height:1.4;}
+@media(max-width:950px){.ppe-service-grid {grid-template-columns:repeat(2,minmax(0,1fr));}}
+@media(max-width:600px){.ppe-service-grid,.ppe-locations-grid {grid-template-columns:1fr;}}
